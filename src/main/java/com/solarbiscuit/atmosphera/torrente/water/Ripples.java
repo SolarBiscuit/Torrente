@@ -5,6 +5,7 @@ import com.solarbiscuit.atmosphera.lib.client.DevFlags;
 import com.solarbiscuit.atmosphera.lib.feature.AtmosFeature;
 import com.solarbiscuit.atmosphera.lib.gpu.PostProgram;
 import com.solarbiscuit.atmosphera.lib.gpu.Textures;
+import com.solarbiscuit.atmosphera.lib.world.ColumnField;
 import com.solarbiscuit.atmosphera.lib.world.WaterColumn;
 import com.solarbiscuit.atmosphera.lib.feature.Capability;
 import com.solarbiscuit.atmosphera.lib.gpu.FrameUniforms;
@@ -52,6 +53,12 @@ import java.nio.ByteBuffer;
  * 16 blocks whose box crosses the water surface and that move, by their horizontal speed, or a bigger one where
  * something falls in or rises out (0.5.3: the nearest first, and a breach also throws spray). Rings show from above
  * and from under the water (0.5.3). Not on Voxy LOD water.
+ * <p>
+ * 0.5.8 (T-1): rings stop at blocks. The step reads the lib's column field (its water top per block column): a cell
+ * whose column has no open water (a pillar, a dock over it, the shore) is a wall that holds no wave, and a neighbour
+ * across a wall, or across a change of water height, counts as the cell itself, so rings reflect there instead of
+ * running through. Columns, so 2.5D, and block-stepped (4 cells a block). Without the field (not scanned yet) the grid
+ * runs open as before.
  */
 public final class Ripples {
     static final int SIZE = 128;
@@ -63,7 +70,10 @@ public final class Ripples {
     /** 0.5.1: the shared post-program holder (lib 0.11.0). {@link #failed}: the grid's framebuffers. */
     private static final PostProgram PROGRAM = new PostProgram(Torrente.LOGGER, "Torrente ripples", "Torrente ripples",
             () -> GlslPrograms.FULLSCREEN_VERTEX, () -> "#version 330 core\n" + Ripples.STEP_GLSL,
-            "u_Prev", "u_Shift", "u_SplatCount", "u_Splat");
+            "u_Prev", "u_Shift", "u_SplatCount", "u_Splat", "u_Field", "u_FieldInfo");
+    /** 0.5.8 (T-1): this pass's claim on the lib's column field (open water per block column). */
+    private static final Object FIELD_OWNER = new Object();
+    private static final int FIELD_SIZE = 256;
     private static boolean failed;
     private static final int[] TEX = new int[2];
     private static final int[] FBO = new int[2];
@@ -75,8 +85,10 @@ public final class Ripples {
     private static int originZ;
     private static long drawnFrame = -1;
 
-    // Splats from the client tick, consumed by the next step: world x, z, radius (blocks), strength.
-    private static final float[] SPLAT = new float[MAX_SPLATS * 4];
+    // Splats from the client tick, consumed by the next step: world x, z, radius (blocks), strength. 0.5.5: double, so
+    // positions millions of blocks out keep their precision (a float is spaced 1-2 blocks at 8M-30M); the step
+    // subtracts the grid origin in double.
+    private static final double[] SPLAT = new double[MAX_SPLATS * 4];
     private static final float[] SPLAT_CELLS = new float[MAX_SPLATS * 4];
     private static int splats;
     private static final BlockPos.MutableBlockPos POS = new BlockPos.MutableBlockPos();
@@ -112,7 +124,7 @@ public final class Ripples {
 
     private static void writeSlot(float[] out) {
         out[0] = out[1] = out[2] = out[3] = 0f;
-        if (feature == null || !feature.isActive() || AtmosClient.frame() - drawnFrame > 1) {
+        if (feature == null || !feature.isActive() || drawnFrame < 0 || AtmosClient.frame() - drawnFrame > 1) {
             return;
         }
         Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
@@ -201,8 +213,8 @@ public final class Ripples {
             } else {
                 slot = farthest;
             }
-            CAND[slot * 4] = (float) entity.getX();
-            CAND[slot * 4 + 1] = (float) entity.getZ();
+            CAND[slot * 4] = entity.getX();
+            CAND[slot * 4 + 1] = entity.getZ();
             CAND[slot * 4 + 2] = radius;
             CAND[slot * 4 + 3] = strength;
             CAND_D2[slot] = d2;
@@ -270,7 +282,7 @@ public final class Ripples {
     private static final int KIND_BREACH = 3;
     private static final int KINDS = 4;
     // 0.5.3: this tick's nearest candidates (fixed arrays, nothing allocated per tick).
-    private static final float[] CAND = new float[MAX_SPLATS * 4];
+    private static final double[] CAND = new double[MAX_SPLATS * 4];
     private static final double[] CAND_D2 = new double[MAX_SPLATS];
     private static final int[] CAND_KIND = new int[MAX_SPLATS];
     private static final Entity[] CAND_ENTITY = new Entity[MAX_SPLATS];
@@ -316,9 +328,24 @@ public final class Ripples {
         Vec3 camera = ctx.camera();
         int wantX = (int) Math.floor(camera.x * PER_BLOCK) - SIZE / 2;
         int wantZ = (int) Math.floor(camera.z * PER_BLOCK) - SIZE / 2;
+        // 0.5.5 (NEON-N9): this frame's torrente_Ripple was written before this step (FrameUniforms.update runs first),
+        // from the old origin; after a scroll, or on the first drawn frame, it is written again below.
+        int oldX = originX;
+        int oldZ = originZ;
+        boolean slotStale = drawnFrame < 0 || AtmosClient.frame() - drawnFrame > 1;
         if (fresh) {
             originX = wantX;
             originZ = wantZ;
+        }
+        if (!fresh && accumulated < STEP) {
+            // 0.5.10 (audit PF-TOR-3): no step due on most frames (the grid steps at a fixed rate, about 1 frame in
+            // 30 at high frame rates). Keep the column field in use and skip the GL state save, binds and restore.
+            ColumnField.use(FIELD_OWNER, mc.level, FIELD_SIZE);
+            drawnFrame = AtmosClient.frame();
+            if (slotStale) {
+                FrameUniforms.rewrite("torrente_Ripple");
+            }
+            return;
         }
         GlStateSnapshot saved = GlStateSnapshot.save();
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -329,6 +356,12 @@ public final class Ripples {
             GL11C.glViewport(0, 0, SIZE, SIZE);
             GL20C.glUseProgram(PROGRAM.id());
             GL20C.glUniform1i(PROGRAM.u(0), 14);
+            // 0.5.8 (T-1): the column field on unit 13 marks where open water is (walls for the rings).
+            ColumnField.use(FIELD_OWNER, mc.level, FIELD_SIZE);
+            boolean field = ColumnField.ready() && ColumnField.texture() != 0 && ColumnField.size() > 0;
+            GL13C.glActiveTexture(GL13C.GL_TEXTURE13);
+            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, field ? ColumnField.texture() : 0);
+            GL20C.glUniform1i(PROGRAM.u(4), 13);
             int steps = 0;
             while ((accumulated >= STEP || fresh) && steps < 2) {
                 accumulated = Math.max(0.0, accumulated - STEP);
@@ -336,10 +369,10 @@ public final class Ripples {
                 int shiftZ = fresh ? 0 : wantZ - originZ;
                 int n = steps == 0 ? splats : 0;
                 for (int i = 0; i < n; i++) {
-                    SPLAT_CELLS[i * 4] = SPLAT[i * 4] * PER_BLOCK - wantX;
-                    SPLAT_CELLS[i * 4 + 1] = SPLAT[i * 4 + 1] * PER_BLOCK - wantZ;
-                    SPLAT_CELLS[i * 4 + 2] = SPLAT[i * 4 + 2] * PER_BLOCK;
-                    SPLAT_CELLS[i * 4 + 3] = SPLAT[i * 4 + 3];
+                    SPLAT_CELLS[i * 4] = (float) (SPLAT[i * 4] * PER_BLOCK - wantX);
+                    SPLAT_CELLS[i * 4 + 1] = (float) (SPLAT[i * 4 + 1] * PER_BLOCK - wantZ);
+                    SPLAT_CELLS[i * 4 + 2] = (float) (SPLAT[i * 4 + 2] * PER_BLOCK);
+                    SPLAT_CELLS[i * 4 + 3] = (float) SPLAT[i * 4 + 3];
                 }
                 int next = 1 - current;
                 GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, FBO[next]);
@@ -347,6 +380,7 @@ public final class Ripples {
                 GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, TEX[current]);
                 GL20C.glUniform4f(PROGRAM.u(1), shiftX, shiftZ, fresh ? 1f : 0f, 0.975f);
                 GL20C.glUniform1i(PROGRAM.u(2), n);
+                GL20C.glUniform4i(PROGRAM.u(5), wantX, wantZ, field ? ColumnField.size() : 0, field ? 1 : 0);
                 if (n > 0) {
                     GL20C.glUniform4fv(PROGRAM.u(3), stack.mallocFloat(n * 4).put(SPLAT_CELLS, 0, n * 4).flip());
                 }
@@ -363,9 +397,15 @@ public final class Ripples {
             GpuTimers.end("torrente_ripples_step");
             drawnFrame = AtmosClient.frame();
         } finally {
+            GL13C.glActiveTexture(GL13C.GL_TEXTURE13);
+            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
             GL13C.glActiveTexture(GL13C.GL_TEXTURE14);
             GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
             saved.restore();
+        }
+        if (drawnFrame == AtmosClient.frame() && (slotStale || originX != oldX || originZ != oldZ)) {
+            // The translucent water drawn after this pass reads the new grid, so it needs the new origin.
+            FrameUniforms.rewrite("torrente_Ripple");
         }
     }
 
@@ -414,6 +454,8 @@ public final class Ripples {
             uniform vec4 u_Shift;      // xy cells the grid moved since the last step, z 1 = start still, w damping
             uniform int u_SplatCount;
             uniform vec4 u_Splat[16];  // x, z in cells of the new grid, radius in cells, strength
+            uniform sampler2D u_Field; // 0.5.8: the lib's column field (RGBA16, g = water top, 0 = no open water)
+            uniform ivec4 u_FieldInfo; // xy the new grid's corner in cells (world x, z times 4), z field size, w 1 = on
             in vec2 v_Uv;
             out vec4 fragColor;
 
@@ -428,13 +470,36 @@ public final class Ripples {
                 return texelFetch(u_Prev, q, 0).rg;
             }
 
+            // 0.5.8 (T-1): the water top of a cell's block column (sixteenths of a block), or -1 where there is no open
+            // water (a block stands in it or over it). 0 everywhere while the field is off.
+            float rip_water(ivec2 c) {
+                if (u_FieldInfo.w == 0) {
+                    return 0.0;
+                }
+                ivec2 b = (u_FieldInfo.xy + c) >> 2;
+                float g = texelFetch(u_Field, b & ivec2(u_FieldInfo.z - 1), 0).g * 65535.0;
+                return g > 0.5 ? g : -1.0;
+            }
+
+            // A neighbour's height, or the cell's own across a wall or a water-height step (the ring reflects).
+            float rip_side(ivec2 c, float top, float own) {
+                float t = rip_water(c);
+                return t >= 0.0 && abs(t - top) < 8.0 ? rip_prev(c).r : own;
+            }
+
             void main() {
                 ivec2 c = ivec2(gl_FragCoord.xy);
+                float top = rip_water(c);
+                if (top < 0.0) {
+                    // A wall: no wave here.
+                    fragColor = vec4(0.0);
+                    return;
+                }
                 vec2 here = rip_prev(c);
-                float e = rip_prev(c + ivec2(1, 0)).r;
-                float w = rip_prev(c - ivec2(1, 0)).r;
-                float n = rip_prev(c + ivec2(0, 1)).r;
-                float s = rip_prev(c - ivec2(0, 1)).r;
+                float e = rip_side(c + ivec2(1, 0), top, here.r);
+                float w = rip_side(c - ivec2(1, 0), top, here.r);
+                float n = rip_side(c + ivec2(0, 1), top, here.r);
+                float s = rip_side(c - ivec2(0, 1), top, here.r);
                 float next = ((e + w + n + s) * 0.5 - here.g) * u_Shift.w;
                 for (int i = 0; i < u_SplatCount; i++) {
                     vec2 d = vec2(c) + 0.5 - u_Splat[i].xy;

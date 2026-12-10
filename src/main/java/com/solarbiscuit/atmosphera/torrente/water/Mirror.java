@@ -49,12 +49,18 @@ import java.nio.ByteBuffer;
  */
 public final class Mirror {
     private static AtmosFeature feature;
+    /**
+     * 0.5.4: GLSL 4.30, matching {@code requiresGl(4, 3)}. The programs were 4.60 before, so on a GL 4.3-4.5 driver
+     * they failed to compile and the reflections were silently off. Image load/store with a binding is GLSL 4.20+.
+     */
+    static final String FULLSCREEN_VERTEX_430 = GlslPrograms.FULLSCREEN_VERTEX.replace("#version 330 core", "#version 430 core");
     /** 0.5.1: the shared post-program holders (lib 0.11.0). {@link #failed}: the targets. */
     private static final PostProgram SCATTER_PROGRAM = new PostProgram(Torrente.LOGGER, "Torrente mirror scatter",
-            "Torrente reflections", () -> GlslPrograms.FULLSCREEN_VERTEX_460, () -> Mirror.SCATTER,
+            "Torrente reflections", () -> FULLSCREEN_VERTEX_430, () -> Mirror.SCATTER,
             "u_Depth", "u_InvViewProj", "u_ViewProj", "u_Plane");
     private static final PostProgram RESOLVE_PROGRAM = new PostProgram(Torrente.LOGGER, "Torrente mirror resolve",
-            "Torrente reflections", () -> GlslPrograms.FULLSCREEN_VERTEX_460, () -> Mirror.RESOLVE, "u_Scene", "u_Size");
+            "Torrente reflections", () -> FULLSCREEN_VERTEX_430, () -> Mirror.RESOLVE, "u_Scene", "u_Size",
+            "u_Depth", "u_InvViewProj", "u_Plane");
     private static boolean failed;
     private static int keys;
     private static int keyFbo;
@@ -64,6 +70,9 @@ public final class Mirror {
     private static int height;
     /** True when this frame's water may read the result (the pass ran last frame or this one). */
     private static long drawnFrame = -1;
+    /** 0.5.5: true while {@link FrameUniforms#rewrite} re-runs {@link #writeSlot} after this frame's draw. */
+    private static boolean rewriting;
+    private static final org.joml.Vector4f CORNER = new org.joml.Vector4f();
 
     // The plane: world y of the water surface, chosen from the column field and held steady.
     private static float plane = Float.NaN;
@@ -114,7 +123,8 @@ public final class Mirror {
         }
         Vec3 camera = mc.gameRenderer.getMainCamera().getPosition();
         ColumnField.use(COLUMN_OWNER, level, 256);
-        if (--planeCountdown <= 0) {
+        // 0.5.5: a rewrite after this frame's draw only refreshes the "drawn" flag; the plane choice runs once a frame.
+        if (!rewriting && --planeCountdown <= 0) {
             planeCountdown = 4;
             choosePlane(camera);
         }
@@ -123,7 +133,7 @@ public final class Mirror {
             return;
         }
         out[0] = (float) (plane - camera.y);
-        out[1] = com.solarbiscuit.atmosphera.lib.client.AtmosClient.frame() - drawnFrame <= 1 ? 1f : 0f;
+        out[1] = drawnFrame >= 0 && com.solarbiscuit.atmosphera.lib.client.AtmosClient.frame() - drawnFrame <= 1 ? 1f : 0f;
         out[2] = 1f;
     }
 
@@ -197,6 +207,13 @@ public final class Mirror {
         if (planeRel > -0.05f) {
             return;
         }
+        // 0.5.5 (EM-1): no water at the plane's height can be on screen (looking up, away from the plane): skip both
+        // passes. The water stops using the reflection the next frame, when nothing of it is visible.
+        if (!planeOnScreen(ctx, planeRel, mc)) {
+            return;
+        }
+        long frame = com.solarbiscuit.atmosphera.lib.client.AtmosClient.frame();
+        boolean slotStale = drawnFrame < 0 || frame - drawnFrame > 1;
         int depth = SceneTextures.depthTexture();
         int scene = SceneTextures.colorTexture();
         RenderTargets.Scene target = RenderTargets.scene();
@@ -227,8 +244,8 @@ public final class Mirror {
             GL42C.glBindImageTexture(0, keys, 0, false, 0, GL42C.GL_READ_WRITE, GL30C.GL_R32UI);
             org.lwjgl.opengl.GL20C.glUseProgram(SCATTER_PROGRAM.id());
             org.lwjgl.opengl.GL20C.glUniform1i(SCATTER_PROGRAM.u(0), 12);
-            org.lwjgl.opengl.GL20C.glUniformMatrix4fv(SCATTER_PROGRAM.u(1), false, ctx.invViewProjection().get(stack.mallocFloat(16)));
-            org.lwjgl.opengl.GL20C.glUniformMatrix4fv(SCATTER_PROGRAM.u(2), false, ctx.viewProjection().get(stack.mallocFloat(16)));
+            org.lwjgl.opengl.GL20C.glUniformMatrix4fv(SCATTER_PROGRAM.u(1), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
+            org.lwjgl.opengl.GL20C.glUniformMatrix4fv(SCATTER_PROGRAM.u(2), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.viewProjection()));
             org.lwjgl.opengl.GL20C.glUniform4f(SCATTER_PROGRAM.u(3), planeRel, width, height, 0f);
             GlslPrograms.drawFullscreen();
             GL11C.glColorMask(true, true, true, true);
@@ -244,6 +261,10 @@ public final class Mirror {
             org.lwjgl.opengl.GL20C.glUseProgram(RESOLVE_PROGRAM.id());
             org.lwjgl.opengl.GL20C.glUniform1i(RESOLVE_PROGRAM.u(0), 13);
             org.lwjgl.opengl.GL20C.glUniform4f(RESOLVE_PROGRAM.u(1), width, height, 0f, 0f);
+            // 0.5.8 (T-2): the depth (still on unit 12) and the plane, for each source's height above the water.
+            org.lwjgl.opengl.GL20C.glUniform1i(RESOLVE_PROGRAM.u(2), 12);
+            org.lwjgl.opengl.GL20C.glUniformMatrix4fv(RESOLVE_PROGRAM.u(3), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
+            org.lwjgl.opengl.GL20C.glUniform4f(RESOLVE_PROGRAM.u(4), planeRel, 0f, 0f, 0f);
             GlslPrograms.drawFullscreen();
             GpuTimers.end("torrente_mirror_resolve");
             drawnFrame = com.solarbiscuit.atmosphera.lib.client.AtmosClient.frame();
@@ -257,6 +278,41 @@ public final class Mirror {
             // The scene copies live on units 12 and 13 for the terrain programs: put them back.
             SceneTextures.bind();
         }
+        if (slotStale && drawnFrame == frame) {
+            // 0.5.5: the first frame drawn after a gap (start, or the plane back on screen) had its slot written with
+            // "not drawn", so the water would show the sky fallback for a frame; refresh only this slot.
+            rewriting = true;
+            try {
+                FrameUniforms.rewrite("torrente_Mirror");
+            } finally {
+                rewriting = false;
+            }
+        }
+    }
+
+    /**
+     * 0.5.5 (EM-1): whether the plane, out to the render distance around the camera, can be on screen. (LOD
+     * water does not read the mirror, so the LOD reach does not count here.) A convex quad
+     * is off screen when all four corners lie outside the same clip plane (exact for the quad; conservative for the
+     * water on it).
+     */
+    private static boolean planeOnScreen(PostPasses.Context ctx, float planeRel, Minecraft mc) {
+        float r = mc.options.getEffectiveRenderDistance() * 16f + 16f;
+        int outside = 0x3F;
+        for (int i = 0; i < 4; i++) {
+            float x = (i & 1) == 0 ? -r : r;
+            float z = (i & 2) == 0 ? -r : r;
+            ctx.viewProjection().transform(CORNER.set(x, planeRel, z, 1f));
+            int bits = 0;
+            if (CORNER.x < -CORNER.w) bits |= 1;
+            if (CORNER.x > CORNER.w) bits |= 2;
+            if (CORNER.y < -CORNER.w) bits |= 4;
+            if (CORNER.y > CORNER.w) bits |= 8;
+            if (CORNER.z < -CORNER.w) bits |= 16;
+            if (CORNER.z > CORNER.w) bits |= 32;
+            outside &= bits;
+        }
+        return outside == 0;
     }
 
     private static boolean ensureTargets(int w, int h) {
@@ -336,7 +392,7 @@ public final class Mirror {
     }
 
     static final String SCATTER = """
-            #version 460 core
+            #version 430 core
             layout(r32ui, binding = 0) uniform coherent uimage2D u_Keys;
             uniform sampler2D u_Depth;
             uniform mat4 u_InvViewProj;
@@ -372,10 +428,13 @@ public final class Mirror {
             """;
 
     static final String RESOLVE = """
-            #version 460 core
+            #version 430 core
             layout(r32ui, binding = 0) uniform readonly uimage2D u_Keys;
             uniform sampler2D u_Scene;
             uniform vec4 u_Size;    // xy target size
+            uniform sampler2D u_Depth;
+            uniform mat4 u_InvViewProj;
+            uniform vec4 u_Plane;   // x plane height relative to the camera
             in vec2 v_Uv;
             out vec4 fragColor;
 
@@ -399,6 +458,12 @@ public final class Mirror {
                 // Sources near the left, right and top edges of the screen fade out instead of popping.
                 float fade = smoothstep(0.0, 0.08, src.x) * smoothstep(0.0, 0.08, 1.0 - src.x)
                         * smoothstep(0.0, 0.08, 1.0 - src.y);
+                // 0.5.8 (T-2): things lying on the water (lily pads, about 0.1-0.2 above the plane) reflect faintly. In a
+                // real mirror the thing itself hides most of its image; here it showed whole, under itself, ignoring the sun.
+                float depth = textureLod(u_Depth, src, 0.0).r;
+                vec4 rel = u_InvViewProj * vec4(src * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+                float above = rel.y / rel.w - u_Plane.x;
+                fade *= mix(0.25, 1.0, smoothstep(0.05, 0.45, above));
                 fragColor = vec4(textureLod(u_Scene, src, 0.0).rgb, fade);
             }
             """;

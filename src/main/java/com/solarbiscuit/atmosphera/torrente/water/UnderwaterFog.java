@@ -47,7 +47,8 @@ public final class UnderwaterFog {
     /** Colour: towards the style colour, at the brightness vanilla computed (night, depth and effects carry over). */
     private static void onColor(ViewportEvent.ComputeFogColor event) {
         Camera camera = event.getCamera();
-        if (!applies(camera.getFluidInCamera()) || !(camera.getEntity().level() instanceof ClientLevel level)) {
+        if (!applies(camera.getFluidInCamera()) || camera.getEntity() == null
+                || !(camera.getEntity().level() instanceof ClientLevel level)) {
             return;
         }
         WaterStyle style = Styles.active(AtmosClient.frame());

@@ -82,6 +82,7 @@ public final class WaterFeatures {
                 .enabledWhen(() -> TorrenteConfig.caustics.enabled().get() && notVanilla())
                 .register();
         causticsFeature = caustics;
+        shadingFeature = shading;
         // 0.2.1: exact water depth from the lib's column field (lib 0.5.0); kept running while caustics are active.
         com.solarbiscuit.atmosphera.lib.world.ColumnFieldShader.requireInTerrain(caustics);
         // 0.2.5: the drawn sky and clouds in the reflection (lib 0.8.0 SkyView; Atmosphera 0.4.0 "Mirror").
@@ -90,6 +91,7 @@ public final class WaterFeatures {
                 (net.minecraftforge.event.TickEvent.RenderTickEvent e) -> {
                     if (e.phase == net.minecraftforge.event.TickEvent.Phase.START) {
                         keepColumnField();
+                        keepLodTerrain();
                         // 0.5.2: the reflection and ripple targets are freed while their feature is off.
                         Mirror.update();
                         Ripples.update();
@@ -139,12 +141,12 @@ public final class WaterFeatures {
         return new FluidMeshHook() {
             @Override
             public int materialBits(FluidState fluid, BlockPos pos, BlockAndTintGetter level) {
-                return fluid.is(FluidTags.WATER) ? bit : 0;
+                return isWater(fluid) ? bit : 0;
             }
 
             @Override
             public int lodMaterialBits(FluidState fluid) {
-                return fluid.is(FluidTags.WATER) ? bit : 0;
+                return isWater(fluid) ? bit : 0;
             }
         };
     }
@@ -178,8 +180,17 @@ public final class WaterFeatures {
         };
     }
 
+    /**
+     * 0.5.10 (audit): vanilla water and empty answered by identity before the tag lookup (the tag set lookup was 1.25 %
+     * of mesh-thread samples on the fly benchmark); other fluids still go through the water tag.
+     */
     private static boolean isWater(FluidState fluid) {
-        return !fluid.isEmpty() && fluid.is(FluidTags.WATER);
+        net.minecraft.world.level.material.Fluid type = fluid.getType();
+        if (type == net.minecraft.world.level.material.Fluids.WATER
+                || type == net.minecraft.world.level.material.Fluids.FLOWING_WATER) {
+            return true;
+        }
+        return type != net.minecraft.world.level.material.Fluids.EMPTY && fluid.is(FluidTags.WATER);
     }
 
     /** False for the VANILLA style (0.5.0): vanilla water outright, every Torrente water feature off. */
@@ -207,7 +218,8 @@ public final class WaterFeatures {
         FrameUniforms.vec4("torrente_Surface", "x: reflection, y: specular, z: ripples, w: texture", out -> {
             WaterStyle s = frameStyle;
             out[0] = s.reflection();
-            out[1] = s.specular();
+            // 0.5.8 (T-3): the style's glint times the water.sun_glint option.
+            out[1] = s.specular() * TorrenteConfig.sunGlint.get().floatValue();
             out[2] = s.waveNormals();
             out[3] = s.texture();
         });
@@ -261,7 +273,30 @@ public final class WaterFeatures {
         }
     }
 
-    private static final float[][] SWELL_DIRS = {{0.8f, 0.6f}, {-0.36f, 0.933f}, {0.95f, -0.312f}};
+    private static AtmosFeature shadingFeature;
+    private static final String LOD_TERRAIN_USER = "torrente";
+    private static boolean lodTerrainHeld;
+
+    /**
+     * 0.5.6: render tick. Holds the lib's LOD terrain field (lib 0.12.1, NeoVoxy API 4+) while distant water is shaded,
+     * so LOD water without opaque depth gets its thickness from it. The lib updates the field and asks NeoVoxy for the
+     * rebuild; this only acquires and releases.
+     */
+    private static void keepLodTerrain() {
+        boolean want = shadingFeature != null && shadingFeature.isActive() && TorrenteConfig.lodWater.get()
+                && Minecraft.getInstance().level != null
+                && com.solarbiscuit.atmosphera.lib.world.LodTerrain.available();
+        if (want != lodTerrainHeld) {
+            lodTerrainHeld = want;
+            if (want) {
+                com.solarbiscuit.atmosphera.lib.world.LodTerrain.acquire(LOD_TERRAIN_USER);
+            } else {
+                com.solarbiscuit.atmosphera.lib.world.LodTerrain.release(LOD_TERRAIN_USER);
+            }
+        }
+    }
+
+    private static final float[][] SWELL_DIRS ={{0.8f, 0.6f}, {-0.36f, 0.933f}, {0.95f, -0.312f}};
     private static final float[] SWELL_AMP = {0.5f, 0.3f, 0.2f};
     private static final float[] AXES = new float[4];
 
@@ -276,7 +311,7 @@ public final class WaterFeatures {
         if (level == null || !TorrenteConfig.windAligned.get()) {
             return;
         }
-        Wind.global(level, Minecraft.getInstance().getFrameTime(), WIND);
+        windThisFrame(level, Minecraft.getInstance().getFrameTime());
         FrameUniforms.axisWeights(WIND.dirX, WIND.dirZ, AXES);
         float align = Math.min(1f, WIND.strength * 1.5f);
         float sum = 0f;
@@ -323,6 +358,44 @@ public final class WaterFeatures {
      * Render thread, no allocation.
      */
     private static boolean rainsOnNearbyWater(ClientLevel level, BlockPos camera) {
+        // 0.5.5 (EM-9): up to five biome probes a frame while it rains; where it rains does not change, so the answer
+        // is kept for 150 ms or until the camera moves 4 blocks.
+        long now = System.nanoTime();
+        if (rainDimension == level.dimension() && now - rainCheckedAt < RAIN_RECHECK_NS
+                && Math.abs(camera.getX() - rainX) < 4 && Math.abs(camera.getY() - rainY) < 4
+                && Math.abs(camera.getZ() - rainZ) < 4) {
+            return rainNearby;
+        }
+        rainDimension = level.dimension();
+        rainCheckedAt = now;
+        rainX = camera.getX();
+        rainY = camera.getY();
+        rainZ = camera.getZ();
+        rainNearby = probeRainOnNearbyWater(level, camera);
+        return rainNearby;
+    }
+
+    private static final long RAIN_RECHECK_NS = 150_000_000L;
+    /** The dimension, not the level: a static level reference would keep a left world alive. */
+    private static Object rainDimension;
+    private static long rainCheckedAt;
+    private static int rainX;
+    private static int rainY;
+    private static int rainZ;
+    private static boolean rainNearby;
+
+    /** 0.5.5: one frame's {@link Wind#global} into {@code WIND}, shared by the swell and wave writers. */
+    private static void windThisFrame(ClientLevel level, float partial) {
+        long frame = com.solarbiscuit.atmosphera.lib.client.AtmosClient.frame();
+        if (frame != windFrame) {
+            windFrame = frame;
+            Wind.global(level, partial, WIND);
+        }
+    }
+
+    private static long windFrame = -1;
+
+    private static boolean probeRainOnNearbyWater(ClientLevel level, BlockPos camera) {
         boolean water = false;
         if (com.solarbiscuit.atmosphera.lib.world.ColumnField.ready()) {
             for (int i = 0; i < RAIN_PROBES.length; i += 2) {
@@ -360,7 +433,7 @@ public final class WaterFeatures {
         ClientLevel level = Minecraft.getInstance().level;
         if (level != null && waves.isActive()) {
             float partial = Minecraft.getInstance().getFrameTime();
-            Wind.global(level, partial, WIND);
+            windThisFrame(level, partial);
             float energy = 0.6f + 0.8f * WIND.strength + 0.5f * level.getRainLevel(partial)
                     + 0.4f * level.getThunderLevel(partial);
             out[0] = Math.min(SWELL_CAP, SWELL_HEIGHT * energy * TorrenteConfig.waveHeight.get().floatValue());

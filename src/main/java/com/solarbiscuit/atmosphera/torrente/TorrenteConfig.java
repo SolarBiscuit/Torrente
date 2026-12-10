@@ -34,6 +34,8 @@ public final class TorrenteConfig {
     public static AtmosOption<Double> waveHeight;
     public static AtmosOption<Boolean> windAligned;
     public static AtmosOption<Double> crestGlow;
+    /** 0.5.8 (T-3): the sun and moon glint on the water, for every style. 0.5.9 (T-5): off by default. */
+    public static AtmosOption<Double> sunGlint;
     public static AtmosOption<Boolean> rainRipples;
     public static AtmosOption<Boolean> mirror;
     public static AtmosOption<Boolean> ripples;
@@ -100,11 +102,15 @@ public final class TorrenteConfig {
         foam = config.toggle("foam", true, ChangeTier.LIVE, "Shore foam",
                 "A soft white edge where water meets blocks.");
         config.group("water", "Water");
-        lodWater = config.toggle("lod_water", true, ChangeTier.LIVE, "Water on Voxy LODs",
-                "Distant Voxy/NeoVoxy LOD water gets the same shading as the water nearby (colour, depth, reflection, "
+        lodWater = config.toggle("lod_water", true, ChangeTier.LIVE, "Water on LODs",
+                "Distant LOD water (NeoVoxy or Distant Horizons) gets the same shading as the water nearby (colour, depth, reflection, "
                         + "glints, waves), so there is no visible ring where the vanilla render distance ends. "
-                        + "Needs AtmospheraLib's Voxy LOD shading; no shader pack.");
+                        + "Needs AtmospheraLib's LOD shading; no shader pack.");
         config.group("surface", "Surface");
+        // 0.5.9 (T-5): off by default (was 100% in 0.5.8).
+        sunGlint = config.percent("sun_glint", 0.0, 0.0, 1.5, ChangeTier.LIVE, "Sun glint",
+                "How bright the sun's (and moon's) reflection on the water is, for every water style (0% = off, the "
+                        + "default).");
         crestGlow = config.percent("crest_glow", 0.5, 0.0, 1.0, ChangeTier.LIVE, "Crest glow",
                 "Looking towards a low sun, light shines through the tops of the waves in the water's colour (0% = off). "
                         + "Needs water waves on.");
@@ -120,7 +126,7 @@ public final class TorrenteConfig {
                         + "Needs ripples from movement on.");
         config.groupAtEnd("debug", "Debug");
         debugChannel = config.choice("debug_channel", DebugChannel.OFF, ChangeTier.LIVE, "Debug: show input",
-                "Diagnostics: paints one input of the water shading instead of the water, on near and Voxy LOD water "
+                "Diagnostics: paints one input of the water shading instead of the water, on near and LOD water "
                         + "alike, so the two can be compared at the LOD transition (NeoVoxy /voxy debug handoff compare). "
                         + "TINT: biome/Bathymetry tint. LIGHT: lightmap colour. LUMA: texture brightness. THICKNESS: "
                         + "water thickness along the view ray (white = 32 blocks). KEEP: share of what lies behind.");
