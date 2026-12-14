@@ -22,8 +22,8 @@ This is the feature set Torrente will have when its [roadmap](#roadmap) is compl
 
 ### Surface
 
-- **Reflections.** Fresnel reflection of the sky, plus planar reflections of the terrain, trees and buildings on the water's most common plane, with the sky as the fallback where it cannot reach.
-- **Sun and moon glints,** shaded by the sun's real visibility, and **crest glow**: light seen through the tops of the swell when looking toward a low sun.
+- **Reflections.** Fresnel reflection of the sky with the sun in its true place, plus planar reflections of the terrain (distant LOD terrain too), trees and buildings on the water's most common plane, with the sky as the fallback where it cannot reach.
+- **Sun and moon glints** (off by default), shaded by the sun's real visibility, and **crest glow**: light seen through the tops of the swell when looking toward a low sun.
 - **Refraction** of the scene behind the water, with Snell's window when looking up from below, and glass or ice behind refracting water kept visible†.
 - **Turbid refraction†.** Deeper water blurs what lies behind it.
 - **Shore foam** that fades in and out with the water's vertical depth.
@@ -91,7 +91,7 @@ Dates are not promised. Each feature release is a minor version (0.X.0). Version
 
 1. Install AtmospheraLib and an Embeddium-based terrain renderer.
 2. Place `torrente-<version>-mc1.20.1-forge.jar` in `mods`.
-3. Options are in the Atmosphera tab of Video Settings, and in `config/Atmosphera/` (before AtmospheraLib 0.6.7: `config/SolConfig/atmosphera/`, moved across automatically). Settings are grouped in dropdowns (closed by default, and remembered). Without Xenon or Embeddium, the library's own settings screen (the "Atmosphera..." button in Video Settings, or Config in the Mods list) shows the same groups.
+3. Options are in Video Settings (a page per mod, and Atmosphera Home for all of them: whole mods on or off, presets, profiles), and in `config/Atmosphera/` (before AtmospheraLib 0.6.7: `config/SolConfig/atmosphera/`, moved across automatically). Settings are grouped in dropdowns (closed by default, and remembered). Without Xenon or Embeddium, the library's own settings screen (the "Atmosphera..." button in Video Settings, or Config in the Mods list) shows the same groups.
 
 ## Building
 

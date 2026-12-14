@@ -3,6 +3,7 @@ package com.solarbiscuit.atmosphera.torrente.water;
 import com.solarbiscuit.atmosphera.lib.feature.AtmosFeature;
 import com.solarbiscuit.atmosphera.lib.feature.Capability;
 import com.solarbiscuit.atmosphera.lib.gpu.FrameUniforms;
+import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
 import com.solarbiscuit.atmosphera.lib.gpu.GlStateSnapshot;
 import com.solarbiscuit.atmosphera.lib.gpu.GlslPrograms;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuResources;
@@ -45,7 +46,9 @@ import java.nio.ByteBuffer;
  * The water shader reads the result at its own screen position, bent by the ripples, and uses it in place of the sky
  * reflection where it has data; elsewhere (holes, other water heights, LODs) the sky view stays. Fragment passes only
  * (the suite's design rule against compute stands), but image load/store needs GL 4.3 here ({@code requiresGl}).
- * Half the screen's width and height on MEDIUM quality, full size on HIGH, off on LOW.
+ * Off on LOW quality; full size or half the screen's width and height (0.6.0, {@code water.mirror_resolution}).
+ * 0.6.0 (T-10): distant LOD terrain is reflected on both LOD hosts, LOD water reads the reflection too (the last
+ * frame's, reprojected), and surfaces the camera sees from above no longer show in the water as they are.
  */
 public final class Mirror {
     private static AtmosFeature feature;
@@ -57,10 +60,9 @@ public final class Mirror {
     /** 0.5.1: the shared post-program holders (lib 0.11.0). {@link #failed}: the targets. */
     private static final PostProgram SCATTER_PROGRAM = new PostProgram(Torrente.LOGGER, "Torrente mirror scatter",
             "Torrente reflections", () -> FULLSCREEN_VERTEX_430, () -> Mirror.SCATTER,
-            "u_Depth", "u_InvViewProj", "u_ViewProj", "u_Plane");
+            "u_Depth", "u_InvViewProj", "u_ViewProj", "u_Plane", "u_LodDepth", "u_Lod");
     private static final PostProgram RESOLVE_PROGRAM = new PostProgram(Torrente.LOGGER, "Torrente mirror resolve",
-            "Torrente reflections", () -> FULLSCREEN_VERTEX_430, () -> Mirror.RESOLVE, "u_Scene", "u_Size",
-            "u_Depth", "u_InvViewProj", "u_Plane");
+            "Torrente reflections", () -> FULLSCREEN_VERTEX_430, () -> Mirror.RESOLVE, "u_Scene", "u_Size");
     private static boolean failed;
     private static int keys;
     private static int keyFbo;
@@ -70,6 +72,19 @@ public final class Mirror {
     private static int height;
     /** True when this frame's water may read the result (the pass ran last frame or this one). */
     private static long drawnFrame = -1;
+    /** 0.6.0 (T-10): the camera and view the reflection was last drawn with, for LOD water, which is drawn before it. */
+    private static final org.joml.Matrix4f DRAWN_VIEW = new org.joml.Matrix4f();
+    private static Vec3 drawnCamera = Vec3.ZERO;
+    private static float drawnPlane;
+    /** Texture unit of the reflection in LOD programs; -1 when none was free (LOD water then keeps the sky view). */
+    private static int lodUnit = -1;
+    /**
+     * Sources seen only from above (a mirror sees them from below): 0 as before 0.6.0, 1 left out, 2 used only where
+     * nothing else lands, darkened like an underside. Dev property {@code torrente_mirror_tops}.
+     */
+    private static final int SEEN_FROM_ABOVE = Integer.parseInt(com.solarbiscuit.atmosphera.lib.client.DevFlags.text("torrente_mirror_tops", "2"));
+    /** Key fields hold 13 bits a side. */
+    private static final int MAX_SIDE = 8191;
     /** 0.5.5: true while {@link FrameUniforms#rewrite} re-runs {@link #writeSlot} after this frame's draw. */
     private static boolean rewriting;
     private static final org.joml.Vector4f CORNER = new org.joml.Vector4f();
@@ -100,9 +115,44 @@ public final class Mirror {
                 () -> colour);
         ShaderSnippets.register(feature, ShaderHook.FRAG_DECL, ShaderSnippets.PASS_TRANSLUCENT, 11,
                 "uniform sampler2D torrente_MirrorTex;\n");
+        // 0.6.0 (T-10): the same texture for LOD water. LODs are drawn before this frame's reflection, so they read the
+        // last one; the matrix rows say where a point was on the screen then.
+        lodUnit = com.solarbiscuit.atmosphera.lib.compat.lod.LodUnits.claim("torrente:mirror", 8);
+        if (lodUnit >= 0) {
+            ShaderSnippets.register(feature, ShaderHook.LOD_DECL, ShaderSnippets.PASS_TRANSLUCENT, 9,
+                    "#define TORRENTE_LOD_MIRROR\nlayout(binding = " + lodUnit + ") uniform sampler2D torrente_MirrorLod;\n");
+            com.solarbiscuit.atmosphera.lib.compat.lod.LodDraw.add(() -> {
+                if (feature.isActive()) {
+                    com.solarbiscuit.atmosphera.lib.gpu.AtmosGl.bindTextureUnit(lodUnit, GL11C.GL_TEXTURE_2D, colour);
+                }
+            });
+        }
         com.solarbiscuit.atmosphera.lib.client.AtmosClient.onLeaveLevel(Mirror::leaveLevel);
         FrameUniforms.vec4("torrente_Mirror", "x: plane height relative to the camera, y: 1 while reflections are drawn, "
-                + "z: strength", Mirror::writeSlot);
+                + "z: strength, w: 1 while LOD water may read the last reflection (0.6.0)", Mirror::writeSlot);
+        FrameUniforms.vec4("torrente_MirrorRowX", "last reflection's view-projection, row x (camera-relative)", out -> row(out, 0));
+        FrameUniforms.vec4("torrente_MirrorRowY", "row y", out -> row(out, 1));
+        FrameUniforms.vec4("torrente_MirrorRowW", "row w", out -> row(out, 3));
+        FrameUniforms.vec4("torrente_MirrorThen", "xyz: camera now minus the camera of the last reflection, w: its plane "
+                + "relative to that camera", out -> {
+            Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+            out[0] = (float) (camera.x - drawnCamera.x);
+            out[1] = (float) (camera.y - drawnCamera.y);
+            out[2] = (float) (camera.z - drawnCamera.z);
+            out[3] = drawnPlane;
+        });
+    }
+
+    private static void row(float[] out, int r) {
+        out[0] = DRAWN_VIEW.get(0, r);
+        out[1] = DRAWN_VIEW.get(1, r);
+        out[2] = DRAWN_VIEW.get(2, r);
+        out[3] = DRAWN_VIEW.get(3, r);
+    }
+
+    /** True while LOD water reads the reflection (0.6.0): then near water needs no fade at the LOD edge. */
+    static boolean onLods() {
+        return lodUnit >= 0 && feature != null && feature.isActive() && TorrenteConfig.lodWater.get();
     }
 
     /** The macro the water snippet tests: defined while the mirror feature is compiled in. */
@@ -112,9 +162,7 @@ public final class Mirror {
 
     /** Frame slot, written before the BEFORE_TRANSLUCENT stage runs: also where the plane is chosen. */
     private static void writeSlot(float[] out) {
-        out[0] = 0f;
-        out[1] = 0f;
-        out[2] = 0f;
+        out[0] = out[1] = out[2] = out[3] = 0f;
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
         if (level == null || feature == null || !feature.isActive()) {
@@ -135,6 +183,8 @@ public final class Mirror {
         out[0] = (float) (plane - camera.y);
         out[1] = drawnFrame >= 0 && com.solarbiscuit.atmosphera.lib.client.AtmosClient.frame() - drawnFrame <= 1 ? 1f : 0f;
         out[2] = 1f;
+        out[3] = onLods() && colour != 0 && drawnFrame >= 0
+                && com.solarbiscuit.atmosphera.lib.client.AtmosClient.frame() - drawnFrame <= 2 ? 1f : 0f;
     }
 
     /**
@@ -199,7 +249,9 @@ public final class Mirror {
 
     private static void render(PostPasses.Context ctx) {
         Minecraft mc = Minecraft.getInstance();
-        if (failed || SCATTER_PROGRAM.failed() || RESOLVE_PROGRAM.failed() || Float.isNaN(plane) || mc.gameRenderer.getMainCamera().getFluidInCamera() == FogType.WATER) {
+        if (failed || SCATTER_PROGRAM.failed() || RESOLVE_PROGRAM.failed() || Float.isNaN(plane)
+                || Minecraft.useShaderTransparency() // 0.6.0: Fabulous draws the water into a target of its own
+                || mc.gameRenderer.getMainCamera().getFluidInCamera() == FogType.WATER) {
             return;
         }
         Vec3 camera = ctx.camera();
@@ -223,7 +275,13 @@ public final class Mirror {
         if (!SCATTER_PROGRAM.ready() || !RESOLVE_PROGRAM.ready()) {
             return;
         }
-        int divisor = TorrenteConfig.quality.get() == TorrenteConfig.Quality.HIGH ? 1 : 2;
+        int divisor = TorrenteConfig.mirrorResolution.get() == TorrenteConfig.MirrorResolution.FULL ? 1 : 2;
+        while (Math.max(target.width(), target.height()) / divisor > MAX_SIDE) {
+            divisor++;
+        }
+        float vanillaFar = farPlane(ctx.projection());
+        float lodFar = com.solarbiscuit.atmosphera.lib.compat.lod.LodHost.farDistance(frame);
+        int lodDepth = com.solarbiscuit.atmosphera.lib.compat.lod.LodHost.depthTexture(frame);
         if (!ensureTargets(Math.max(1, target.width() / divisor), Math.max(1, target.height() / divisor))) {
             return;
         }
@@ -234,46 +292,59 @@ public final class Mirror {
             GL11C.glDepthMask(false);
             GL11C.glViewport(0, 0, width, height);
 
-            // 1. Clear the keys to "none", then scatter.
+            // 1. Clear the keys to "none", then scatter. 0.6.0: with the colour target bound and masked, so the keys are
+            // not the bound target's attachment while the shader writes them as an image.
             GpuTimers.begin("torrente_mirror_scatter");
-            GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, keyFbo);
+            GlCalls.bindFramebuffer(GL30C.GL_FRAMEBUFFER, keyFbo);
             GL30C.glClearBufferuiv(GL11C.GL_COLOR, 0, stack.ints(-1, -1, -1, -1));
+            GlCalls.bindFramebuffer(GL30C.GL_FRAMEBUFFER, colourFbo);
             GL11C.glColorMask(false, false, false, false);
+            GL13C.glActiveTexture(GL13C.GL_TEXTURE14);
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, lodDepth);
             GL13C.glActiveTexture(GL13C.GL_TEXTURE12);
-            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, depth);
-            GL42C.glBindImageTexture(0, keys, 0, false, 0, GL42C.GL_READ_WRITE, GL30C.GL_R32UI);
-            org.lwjgl.opengl.GL20C.glUseProgram(SCATTER_PROGRAM.id());
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, depth);
+            GlCalls.bindImageTexture(0, keys, 0, false, 0, GL42C.GL_READ_WRITE, GL30C.GL_R32UI);
+            GlCalls.useProgram(SCATTER_PROGRAM.id());
             org.lwjgl.opengl.GL20C.glUniform1i(SCATTER_PROGRAM.u(0), 12);
             org.lwjgl.opengl.GL20C.glUniformMatrix4fv(SCATTER_PROGRAM.u(1), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
             org.lwjgl.opengl.GL20C.glUniformMatrix4fv(SCATTER_PROGRAM.u(2), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.viewProjection()));
-            org.lwjgl.opengl.GL20C.glUniform4f(SCATTER_PROGRAM.u(3), planeRel, width, height, 0f);
+            org.lwjgl.opengl.GL20C.glUniform4f(SCATTER_PROGRAM.u(3), planeRel, width, height, SEEN_FROM_ABOVE);
+            // 0.6.0 (T-10): Distant Horizons keeps its terrain in a depth texture of its own (near, far, on). NeoVoxy's is
+            // in the scene depth, but held at the far plane beyond it: those points get a distance between the two ranges.
+            org.lwjgl.opengl.GL20C.glUniform1i(SCATTER_PROGRAM.u(4), 14);
+            org.lwjgl.opengl.GL20C.glUniform4f(SCATTER_PROGRAM.u(5),
+                    com.solarbiscuit.atmosphera.lib.compat.dh.DhBridge.nearPlane(),
+                    com.solarbiscuit.atmosphera.lib.compat.dh.DhBridge.farPlane(), lodDepth != 0 ? 1f : 0f,
+                    lodDepth == 0 && lodFar > vanillaFar ? (float) Math.sqrt(lodFar * (double) vanillaFar) : 0f);
             GlslPrograms.drawFullscreen();
             GL11C.glColorMask(true, true, true, true);
             GpuTimers.end("torrente_mirror_scatter");
 
             // 2. Resolve into the colour target the water reads.
             GpuTimers.begin("torrente_mirror_resolve");
-            GL42C.glMemoryBarrier(GL42C.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
-            GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, colourFbo);
+            // 0.6.2: the framebuffer bit too: the next frame clears the keys as an attachment, and nothing ordered that
+            // clear after these image writes.
+            GL42C.glMemoryBarrier(GL42C.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42C.GL_FRAMEBUFFER_BARRIER_BIT);
             GL13C.glActiveTexture(GL13C.GL_TEXTURE13);
-            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, scene);
-            GL42C.glBindImageTexture(0, keys, 0, false, 0, GL42C.GL_READ_ONLY, GL30C.GL_R32UI);
-            org.lwjgl.opengl.GL20C.glUseProgram(RESOLVE_PROGRAM.id());
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, scene);
+            GlCalls.bindImageTexture(0, keys, 0, false, 0, GL42C.GL_READ_ONLY, GL30C.GL_R32UI);
+            GlCalls.useProgram(RESOLVE_PROGRAM.id());
             org.lwjgl.opengl.GL20C.glUniform1i(RESOLVE_PROGRAM.u(0), 13);
             org.lwjgl.opengl.GL20C.glUniform4f(RESOLVE_PROGRAM.u(1), width, height, 0f, 0f);
-            // 0.5.8 (T-2): the depth (still on unit 12) and the plane, for each source's height above the water.
-            org.lwjgl.opengl.GL20C.glUniform1i(RESOLVE_PROGRAM.u(2), 12);
-            org.lwjgl.opengl.GL20C.glUniformMatrix4fv(RESOLVE_PROGRAM.u(3), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
-            org.lwjgl.opengl.GL20C.glUniform4f(RESOLVE_PROGRAM.u(4), planeRel, 0f, 0f, 0f);
             GlslPrograms.drawFullscreen();
             GpuTimers.end("torrente_mirror_resolve");
             drawnFrame = com.solarbiscuit.atmosphera.lib.client.AtmosClient.frame();
+            DRAWN_VIEW.set(ctx.viewProjection());
+            drawnCamera = camera;
+            drawnPlane = planeRel;
         } finally {
-            GL42C.glBindImageTexture(0, 0, 0, false, 0, GL42C.GL_READ_ONLY, GL30C.GL_R32UI);
+            GlCalls.bindImageTexture(0, 0, 0, false, 0, GL42C.GL_READ_ONLY, GL30C.GL_R32UI);
             GL13C.glActiveTexture(GL13C.GL_TEXTURE12);
-            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
             GL13C.glActiveTexture(GL13C.GL_TEXTURE13);
-            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
+            GL13C.glActiveTexture(GL13C.GL_TEXTURE14);
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
             saved.restore();
             // The scene copies live on units 12 and 13 for the terrain programs: put them back.
             SceneTextures.bind();
@@ -290,14 +361,19 @@ public final class Mirror {
         }
     }
 
+    /** The far clip distance of a perspective projection (blocks). */
+    private static float farPlane(org.joml.Matrix4f p) {
+        return p.m32() / (p.m22() + 1f);
+    }
+
     /**
-     * 0.5.5 (EM-1): whether the plane, out to the render distance around the camera, can be on screen. (LOD
-     * water does not read the mirror, so the LOD reach does not count here.) A convex quad
+     * 0.5.5 (EM-1): whether the plane, out to the render distance around the camera, can be on screen (0.6.0: out to
+     * where the reflection has faded, while LOD water reads it). A convex quad
      * is off screen when all four corners lie outside the same clip plane (exact for the quad; conservative for the
      * water on it).
      */
     private static boolean planeOnScreen(PostPasses.Context ctx, float planeRel, Minecraft mc) {
-        float r = mc.options.getEffectiveRenderDistance() * 16f + 16f;
+        float r = onLods() ? 1536f : mc.options.getEffectiveRenderDistance() * 16f + 16f;
         int outside = 0x3F;
         for (int i = 0; i < 4; i++) {
             float x = (i & 1) == 0 ? -r : r;
@@ -357,7 +433,7 @@ public final class Mirror {
 
     /**
      * 0.5.2: render tick. Frees the two screen-size targets (8 bytes a pixel: about 66 MB at 4K on HIGH) while the
-     * reflections are off (option, LOW quality, VANILLA style, shading off) or no world is shown; they were kept until
+     * reflections are off (option, VANILLA style, shading off) or no world is shown; they were kept until
      * a shader reload.
      */
     static void update() {
@@ -397,33 +473,86 @@ public final class Mirror {
             uniform sampler2D u_Depth;
             uniform mat4 u_InvViewProj;
             uniform mat4 u_ViewProj;
-            uniform vec4 u_Plane;   // x plane height relative to the camera, yz target size
+            uniform vec4 u_Plane;   // x plane height relative to the camera, yz target size, w SEEN_FROM_ABOVE
+            uniform sampler2D u_LodDepth;
+            uniform vec4 u_Lod;     // x near, y far, z 1 = u_LodDepth is bound; w distance for points held at the far plane
             in vec2 v_Uv;
+
+            vec3 mir_point(vec2 uv, float depth) {
+                vec4 rel = u_InvViewProj * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+                return rel.xyz / rel.w;
+            }
+
+            // Whether the surface at p is level: its neighbour above or below on the screen (the nearer one, so an edge
+            // does not count) lies at the same height.
+            bool mir_level(vec2 uv, vec3 p, float texel) {
+                vec3 a = mir_point(uv + vec2(0.0, texel), textureLod(u_Depth, uv + vec2(0.0, texel), 0.0).r) - p;
+                vec3 b = mir_point(uv - vec2(0.0, texel), textureLod(u_Depth, uv - vec2(0.0, texel), 0.0).r) - p;
+                vec3 d = dot(a, a) < dot(b, b) ? a : b;
+                return abs(d.y) < 0.3 * length(d.xz);
+            }
 
             void main() {
                 ivec2 size = ivec2(u_Plane.yz);
                 ivec2 src = ivec2(gl_FragCoord.xy);
                 vec2 uv = (vec2(src) + 0.5) / vec2(size);
                 float depth = textureLod(u_Depth, uv, 0.0).r;
+                vec3 p;
+                bool near = false;
                 if (depth >= 1.0) {
-                    return;
+                    // Sky, or Distant Horizons terrain: its own depth gives the distance along the view axis.
+                    if (u_Lod.z < 0.5) {
+                        return;
+                    }
+                    float d = textureLod(u_LodDepth, uv, 0.0).r;
+                    if (d >= 1.0) {
+                        return;
+                    }
+                    float z = 2.0 * u_Lod.x * u_Lod.y / (u_Lod.y + u_Lod.x - (d * 2.0 - 1.0) * (u_Lod.y - u_Lod.x));
+                    vec3 q = mir_point(uv, 0.5);
+                    p = q * (z / max((u_ViewProj * vec4(q, 1.0)).w, 1e-6));
+                } else if (u_Lod.w > 0.0 && depth >= 0.9999997) {
+                    p = normalize(mir_point(uv, 0.5)) * u_Lod.w;
+                } else {
+                    // Only the height first: most pixels under the horizon stop here.
+                    vec4 ndc = vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+                    float w = dot(vec4(u_InvViewProj[0].w, u_InvViewProj[1].w, u_InvViewProj[2].w, u_InvViewProj[3].w), ndc);
+                    float y = dot(vec4(u_InvViewProj[0].y, u_InvViewProj[1].y, u_InvViewProj[2].y, u_InvViewProj[3].y), ndc);
+                    if (y / w < u_Plane.x + 0.05) {
+                        return;
+                    }
+                    p = vec3(dot(vec4(u_InvViewProj[0].x, u_InvViewProj[1].x, u_InvViewProj[2].x, u_InvViewProj[3].x), ndc), y,
+                            dot(vec4(u_InvViewProj[0].z, u_InvViewProj[1].z, u_InvViewProj[2].z, u_InvViewProj[3].z), ndc)) / w;
+                    near = true;
                 }
-                vec4 rel = u_InvViewProj * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-                vec3 p = rel.xyz / rel.w;
                 // Only what stands above the water (and not the shore pixel at the water line itself).
                 if (p.y < u_Plane.x + 0.05) {
                     return;
                 }
                 vec4 clip = u_ViewProj * vec4(p.x, 2.0 * u_Plane.x - p.y, p.z, 1.0);
-                if (clip.w <= 1e-4) {
+                // 0.6.2: written so that a position that is not a number stops here (it passed the old tests, and the
+                // image write below went to an undefined texel).
+                if (!(clip.w > 1e-4)) {
                     return;
                 }
                 vec2 t = clip.xy / clip.w * 0.5 + 0.5;
-                if (any(lessThan(t, vec2(0.0))) || any(greaterThanEqual(t, vec2(1.0)))) {
+                if (!(all(greaterThanEqual(t, vec2(0.0))) && all(lessThan(t, vec2(1.0))))) {
                     return;
                 }
-                // The source lowest on the screen wins (key: its row, then its column).
-                imageAtomicMin(u_Keys, ivec2(t * vec2(size)), (uint(src.y) << 16) | uint(src.x));
+                // 0.6.0 (T-10): a level surface below the eye is seen from above; from the water it faces away.
+                uint top = 0u;
+                if (near && u_Plane.w > 0.5 && p.y < 0.0 && mir_level(uv, p, 1.0 / float(size.y))) {
+                    if (u_Plane.w < 1.5) {
+                        return;
+                    }
+                    top = 0x80000000u;
+                }
+                // 0.5.8 (T-2): things lying on the water (lily pads, about 0.1-0.2 above the plane) reflect faintly. In a
+                // real mirror the thing itself hides most of its image; here it showed whole, under itself, ignoring the
+                // sun. 0.6.0: worked out here and kept in the key (5 bits), so the second pass reads no depth.
+                uint fade = uint(smoothstep(0.05, 0.45, p.y - u_Plane.x) * 31.0 + 0.5);
+                // The source lowest on the screen wins (key: seen from above, its row, its column, the fade).
+                imageAtomicMin(u_Keys, ivec2(t * vec2(size)), top | (uint(src.y) << 18) | (uint(src.x) << 5) | fade);
             }
             """;
 
@@ -432,9 +561,6 @@ public final class Mirror {
             layout(r32ui, binding = 0) uniform readonly uimage2D u_Keys;
             uniform sampler2D u_Scene;
             uniform vec4 u_Size;    // xy target size
-            uniform sampler2D u_Depth;
-            uniform mat4 u_InvViewProj;
-            uniform vec4 u_Plane;   // x plane height relative to the camera
             in vec2 v_Uv;
             out vec4 fragColor;
 
@@ -454,17 +580,17 @@ public final class Mirror {
                     fragColor = vec4(0.0);
                     return;
                 }
-                vec2 src = (vec2(float(key & 0xFFFFu), float(key >> 16)) + 0.5) / u_Size.xy;
+                vec2 src = (vec2(float((key >> 5) & 0x1FFFu), float((key >> 18) & 0x1FFFu)) + 0.5) / u_Size.xy;
                 // Sources near the left, right and top edges of the screen fade out instead of popping.
                 float fade = smoothstep(0.0, 0.08, src.x) * smoothstep(0.0, 0.08, 1.0 - src.x)
                         * smoothstep(0.0, 0.08, 1.0 - src.y);
-                // 0.5.8 (T-2): things lying on the water (lily pads, about 0.1-0.2 above the plane) reflect faintly. In a
-                // real mirror the thing itself hides most of its image; here it showed whole, under itself, ignoring the sun.
-                float depth = textureLod(u_Depth, src, 0.0).r;
-                vec4 rel = u_InvViewProj * vec4(src * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-                float above = rel.y / rel.w - u_Plane.x;
-                fade *= mix(0.25, 1.0, smoothstep(0.05, 0.45, above));
-                fragColor = vec4(textureLod(u_Scene, src, 0.0).rgb, fade);
+                fade *= mix(0.25, 1.0, float(key & 31u) * (1.0 / 31.0));
+                vec3 colour = textureLod(u_Scene, src, 0.0).rgb;
+                // Seen from above only: stands in for the underside the water would show, in its own shade.
+                if ((key & 0x80000000u) != 0u) {
+                    colour *= 0.4;
+                }
+                fragColor = vec4(colour, fade);
             }
             """;
 }

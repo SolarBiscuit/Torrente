@@ -1,0 +1,6 @@
+{
+  "water.quality": "LOW",
+  "water.mirror": false,
+  "water.mirror_resolution": "HALF",
+  "water.refraction": false
+}

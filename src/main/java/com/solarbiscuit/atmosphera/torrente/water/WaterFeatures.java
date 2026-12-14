@@ -20,7 +20,6 @@ import com.solarbiscuit.atmosphera.torrente.style.WaterStyle;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
-import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
@@ -113,16 +112,21 @@ public final class WaterFeatures {
         MeshHooks.registerFluid(waves, waterSurface);
         MeshHooks.registerBlock(caustics, submergedHook());
 
-        for (AtmosFeature feature : new AtmosFeature[]{shading, waves, caustics}) {
-            ShaderSnippets.register(feature, ShaderHook.VERT_DECL, ShaderSnippets.PASS_ALL, 10, WaterGlsl.VERT_DECL);
-            ShaderSnippets.register(feature, ShaderHook.VERT_POST_LIGHT, ShaderSnippets.PASS_ALL, 10, WaterGlsl.VERT_POST_LIGHT);
-            ShaderSnippets.register(feature, ShaderHook.FRAG_DECL, ShaderSnippets.PASS_ALL, 10, WaterGlsl.FRAG_DECL);
-        }
+        // 0.6.0: each pass declares what it uses (every pass had all of it): the water surface in the translucent pass,
+        // the caustics' skylight and cells in the opaque ones.
+        int opaque = ShaderSnippets.PASS_SOLID | ShaderSnippets.PASS_CUTOUT;
+        ShaderSnippets.register(shading, ShaderHook.VERT_DECL, ShaderSnippets.PASS_TRANSLUCENT, 10, WaterGlsl.VERT_DECL);
+        ShaderSnippets.register(shading, ShaderHook.VERT_POST_LIGHT, ShaderSnippets.PASS_TRANSLUCENT, 10, WaterGlsl.VERT_POST_LIGHT);
+        ShaderSnippets.register(shading, ShaderHook.FRAG_DECL, ShaderSnippets.PASS_TRANSLUCENT, 10, WaterGlsl.FRAG_DECL);
+        ShaderSnippets.register(waves, ShaderHook.VERT_DECL, ShaderSnippets.PASS_TRANSLUCENT, 10, WaterGlsl.VERT_DECL_WAVES);
+        ShaderSnippets.register(caustics, ShaderHook.VERT_DECL, opaque, 10, WaterGlsl.VERT_DECL_CAUSTICS);
+        ShaderSnippets.register(caustics, ShaderHook.VERT_POST_LIGHT, opaque, 10, WaterGlsl.VERT_POST_LIGHT_CAUSTICS);
+        ShaderSnippets.register(caustics, ShaderHook.FRAG_DECL, opaque, 10, WaterGlsl.FRAG_DECL_CAUSTICS);
         ShaderSnippets.register(shading, ShaderHook.FRAG_PRE_FOG, ShaderSnippets.PASS_TRANSLUCENT, 10,
                 WaterGlsl.surface(surface.glslMacro(), refraction.macro(), Mirror.macro(), Ripples.macro()));
         ShaderSnippets.register(waves, ShaderHook.VERT_POSITION, ShaderSnippets.PASS_TRANSLUCENT, 10,
                 WaterGlsl.waves(surface.glslMacro()));
-        ShaderSnippets.register(caustics, ShaderHook.FRAG_PRE_FOG, ShaderSnippets.PASS_SOLID | ShaderSnippets.PASS_CUTOUT, 10,
+        ShaderSnippets.register(caustics, ShaderHook.FRAG_PRE_FOG, opaque, 10,
                 WaterGlsl.caustics(submerged.glslMacro()));
 
         // Voxy LOD terrain (AtmospheraLib compat.voxy): the same surface shading and swell on distant water
@@ -180,17 +184,9 @@ public final class WaterFeatures {
         };
     }
 
-    /**
-     * 0.5.10 (audit): vanilla water and empty answered by identity before the tag lookup (the tag set lookup was 1.25 %
-     * of mesh-thread samples on the fly benchmark); other fluids still go through the water tag.
-     */
+    /** 0.5.10: vanilla water and empty by identity, other fluids by the water tag (0.6.0: the lib's, 0.15.0). */
     private static boolean isWater(FluidState fluid) {
-        net.minecraft.world.level.material.Fluid type = fluid.getType();
-        if (type == net.minecraft.world.level.material.Fluids.WATER
-                || type == net.minecraft.world.level.material.Fluids.FLOWING_WATER) {
-            return true;
-        }
-        return type != net.minecraft.world.level.material.Fluids.EMPTY && fluid.is(FluidTags.WATER);
+        return com.solarbiscuit.atmosphera.lib.world.WaterColumn.isWater(fluid);
     }
 
     /** False for the VANILLA style (0.5.0): vanilla water outright, every Torrente water feature off. */
@@ -209,6 +205,9 @@ public final class WaterFeatures {
             out[3] = s.opacity();
         });
         FrameUniforms.vec4("torrente_Absorb", "rgb: absorption per block, a: biome tint share", out -> {
+            if (!com.solarbiscuit.atmosphera.lib.feature.AtmosModules.enabled(Torrente.MOD_ID)) {
+                return; // 0.6.0 (T-11): zeros, so Lumis tints its light under water without Torrente's style
+            }
             WaterStyle s = frameStyle;
             out[0] = s.absorption()[0];
             out[1] = s.absorption()[1];
@@ -253,10 +252,13 @@ public final class WaterFeatures {
                 WaterFeatures::writeSwell);
         FrameUniforms.vec4("torrente_Light", "x: crest glow, y: rain ring strength (0 when dry), z: caustic dispersion (HIGH), w: sky colour blend (0.5.0)",
                 WaterFeatures::writeLight);
-        FrameUniforms.vec4("torrente_Lod", "x: shade Voxy LOD water (lod_water option), y: debug channel",
+        FrameUniforms.vec4("torrente_Lod", "x: shade Voxy LOD water (lod_water option), y: debug channel, "
+                        + "z: the sun's reflection (0.6.0), w: 1 while LOD water reads the planar reflection",
                 out -> {
                     out[0] = TorrenteConfig.lodWater.get() ? 1f : 0f;
                     out[1] = TorrenteConfig.debugChannel.get().ordinal();
+                    out[2] = TorrenteConfig.sunReflection.get().floatValue();
+                    out[3] = Mirror.onLods() ? 1f : 0f;
                 });
     }
 
@@ -284,6 +286,7 @@ public final class WaterFeatures {
      */
     private static void keepLodTerrain() {
         boolean want = shadingFeature != null && shadingFeature.isActive() && TorrenteConfig.lodWater.get()
+                && Styles.depthMode() != Styles.DEPTH_OFF // 0.6.0: only the depth colour reads the field
                 && Minecraft.getInstance().level != null
                 && com.solarbiscuit.atmosphera.lib.world.LodTerrain.available();
         if (want != lodTerrainHeld) {

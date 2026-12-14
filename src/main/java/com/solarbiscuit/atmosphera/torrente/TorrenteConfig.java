@@ -15,6 +15,9 @@ public final class TorrenteConfig {
 
     public enum Quality { LOW, HIGH }
 
+    /** 0.6.0: the planar reflection's size; FULL is what HIGH quality always drew. */
+    public enum MirrorResolution { HALF, FULL }
+
     /** AUTO: Bathymetry's depth tint when it is installed, otherwise Torrente's own. */
     public enum DepthMode { AUTO, TORRENTE, BATHYMETRY, OFF }
 
@@ -36,8 +39,11 @@ public final class TorrenteConfig {
     public static AtmosOption<Double> crestGlow;
     /** 0.5.8 (T-3): the sun and moon glint on the water, for every style. 0.5.9 (T-5): off by default. */
     public static AtmosOption<Double> sunGlint;
+    /** 0.6.0 (T-9): the sun's disc in the reflection. */
+    public static AtmosOption<Double> sunReflection;
     public static AtmosOption<Boolean> rainRipples;
     public static AtmosOption<Boolean> mirror;
+    public static AtmosOption<MirrorResolution> mirrorResolution;
     public static AtmosOption<Boolean> ripples;
     public static AtmosOption<Boolean> rippleBreachParticles;
     public static AtmosOption<Boolean> waterline;
@@ -107,18 +113,24 @@ public final class TorrenteConfig {
                         + "glints, waves), so there is no visible ring where the vanilla render distance ends. "
                         + "Needs AtmospheraLib's LOD shading; no shader pack.");
         config.group("surface", "Surface");
+        sunReflection = config.percent("sun_reflection", 1.0, 0.0, 1.0, ChangeTier.LIVE, "Sun reflection",
+                "The sun mirrored in the water, at its true place and size and broken up by the waves (0% = off). Trees, "
+                        + "hills, clouds and shadows hide it.");
         // 0.5.9 (T-5): off by default (was 100% in 0.5.8).
         sunGlint = config.percent("sun_glint", 0.0, 0.0, 1.5, ChangeTier.LIVE, "Sun glint",
-                "How bright the sun's (and moon's) reflection on the water is, for every water style (0% = off, the "
-                        + "default).");
+                "Extra sparkle of the sun (and moon) on the waves, on top of the sun's reflection, for every water style "
+                        + "(0% = off, the default).");
         crestGlow = config.percent("crest_glow", 0.5, 0.0, 1.0, ChangeTier.LIVE, "Crest glow",
                 "Looking towards a low sun, light shines through the tops of the waves in the water's colour (0% = off). "
                         + "Needs water waves on.");
         rainRipples = config.toggle("rain_ripples", true, ChangeTier.LIVE, "Rain ripples",
                 "Rings spread on water open to the sky while it rains.");
         mirror = config.toggle("mirror", true, ChangeTier.LIVE, "Reflections of the scene",
-                "Water near you mirrors the land, trees and buildings around it (planar reflections; needs OpenGL 4.3). "
-                        + "Half resolution on MEDIUM quality, full on HIGH, off on LOW. Elsewhere water reflects the sky.");
+                "Water mirrors the land, trees and buildings around it, distant LOD terrain too (planar reflections; needs "
+                        + "OpenGL 4.3 and HIGH quality). Only what is on the screen can be mirrored; elsewhere water "
+                        + "reflects the sky.");
+        mirrorResolution = config.choice("mirror_resolution", MirrorResolution.FULL, ChangeTier.LIVE, "Reflection resolution",
+                "FULL: as sharp as the screen. HALF: half the width and height, a quarter of the work.");
         ripples = config.toggle("ripples", true, ChangeTier.LIVE, "Ripples from movement",
                 "Players, mobs, boats and items moving through the water send rings across it (within 16 blocks).");
         rippleBreachParticles = config.toggle("ripple_breach_spray", true, ChangeTier.LIVE, "Spray from breaching",

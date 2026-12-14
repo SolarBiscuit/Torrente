@@ -9,6 +9,7 @@ import com.solarbiscuit.atmosphera.lib.world.ColumnField;
 import com.solarbiscuit.atmosphera.lib.world.WaterColumn;
 import com.solarbiscuit.atmosphera.lib.feature.Capability;
 import com.solarbiscuit.atmosphera.lib.gpu.FrameUniforms;
+import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
 import com.solarbiscuit.atmosphera.lib.gpu.GlStateSnapshot;
 import com.solarbiscuit.atmosphera.lib.gpu.GlslPrograms;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuResources;
@@ -80,6 +81,12 @@ public final class Ripples {
     private static int current;
     private static boolean fresh = true;
     private static double accumulated;
+    /**
+     * 0.6.0: steps since the last splash. After 12 s the damping has left under 0.3% of a ring, so the grid sleeps: no
+     * steps, and the water does not read it. The next splash starts a still grid round the camera.
+     */
+    private static int quietSteps;
+    private static final int SLEEP_AFTER = 240;
     // Grid origin, in cells (world x * 4), of the state in TEX[current], and of the next step.
     private static int originX;
     private static int originZ;
@@ -168,6 +175,10 @@ public final class Ripples {
             double vz = entity.getZ() - entity.zo;
             double vy = entity.getY() - entity.yo;
             // 0.4.2: crossing the surface since the last tick counts too (a falling item passes it within one tick).
+            // 0.6.0: slower than any ring starts at (strength under 0.03, not falling, rising or breaching): no water scan.
+            if (vx * vx + vz * vz < 6.6e-4 && vy >= -0.15 && vy <= 0.12) {
+                continue;
+            }
             double lowest = Math.min(box.minY, box.minY - vy);
             double highest = Math.max(box.maxY, box.maxY - vy);
             // 0.5.3: the surface anywhere along the box's swept height. Feet more than a block under it (an elder
@@ -308,6 +319,7 @@ public final class Ripples {
     private static void leaveLevel() {
         splats = 0;
         accumulated = 0.0;
+        quietSteps = 0;
         fresh = true;
         drawnFrame = -1;
     }
@@ -322,6 +334,15 @@ public final class Ripples {
             return;
         }
         if (TEX[0] == 0 && !createTargets()) {
+            return;
+        }
+        if (splats > 0) {
+            if (quietSteps >= SLEEP_AFTER) {
+                fresh = true; // waking: the old origin and rings are out of date
+            }
+            quietSteps = 0;
+        } else if (quietSteps >= SLEEP_AFTER) {
+            accumulated = 0.0;
             return;
         }
         accumulated = Math.min(accumulated + AtmosClock.deltaSeconds(), STEP * 2.0);
@@ -354,13 +375,13 @@ public final class Ripples {
             GL11C.glDisable(GL11C.GL_DEPTH_TEST);
             GL11C.glDepthMask(false);
             GL11C.glViewport(0, 0, SIZE, SIZE);
-            GL20C.glUseProgram(PROGRAM.id());
+            GlCalls.useProgram(PROGRAM.id());
             GL20C.glUniform1i(PROGRAM.u(0), 14);
             // 0.5.8 (T-1): the column field on unit 13 marks where open water is (walls for the rings).
             ColumnField.use(FIELD_OWNER, mc.level, FIELD_SIZE);
             boolean field = ColumnField.ready() && ColumnField.texture() != 0 && ColumnField.size() > 0;
             GL13C.glActiveTexture(GL13C.GL_TEXTURE13);
-            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, field ? ColumnField.texture() : 0);
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, field ? ColumnField.texture() : 0);
             GL20C.glUniform1i(PROGRAM.u(4), 13);
             int steps = 0;
             while ((accumulated >= STEP || fresh) && steps < 2) {
@@ -375,9 +396,9 @@ public final class Ripples {
                     SPLAT_CELLS[i * 4 + 3] = (float) SPLAT[i * 4 + 3];
                 }
                 int next = 1 - current;
-                GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, FBO[next]);
+                GlCalls.bindFramebuffer(GL30C.GL_FRAMEBUFFER, FBO[next]);
                 GL13C.glActiveTexture(GL13C.GL_TEXTURE14);
-                GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, TEX[current]);
+                GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, TEX[current]);
                 GL20C.glUniform4f(PROGRAM.u(1), shiftX, shiftZ, fresh ? 1f : 0f, 0.975f);
                 GL20C.glUniform1i(PROGRAM.u(2), n);
                 GL20C.glUniform4i(PROGRAM.u(5), wantX, wantZ, field ? ColumnField.size() : 0, field ? 1 : 0);
@@ -390,6 +411,7 @@ public final class Ripples {
                 originZ = wantZ;
                 fresh = false;
                 steps++;
+                quietSteps += n == 0 ? 1 : 0;
             }
             if (steps > 0) {
                 splats = 0;
@@ -398,9 +420,9 @@ public final class Ripples {
             drawnFrame = AtmosClient.frame();
         } finally {
             GL13C.glActiveTexture(GL13C.GL_TEXTURE13);
-            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
             GL13C.glActiveTexture(GL13C.GL_TEXTURE14);
-            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
             saved.restore();
         }
         if (drawnFrame == AtmosClient.frame() && (slotStale || originX != oldX || originZ != oldZ)) {
@@ -482,7 +504,11 @@ public final class Ripples {
             }
 
             // A neighbour's height, or the cell's own across a wall or a water-height step (the ring reflects).
-            float rip_side(ivec2 c, float top, float own) {
+            // 0.6.0: a neighbour in the same block column has the same water: no look-up (three of four).
+            float rip_side(ivec2 c, ivec2 block, float top, float own) {
+                if (u_FieldInfo.w == 0 || (u_FieldInfo.xy + c) >> 2 == block) {
+                    return rip_prev(c).r;
+                }
                 float t = rip_water(c);
                 return t >= 0.0 && abs(t - top) < 8.0 ? rip_prev(c).r : own;
             }
@@ -496,18 +522,27 @@ public final class Ripples {
                     return;
                 }
                 vec2 here = rip_prev(c);
-                float e = rip_side(c + ivec2(1, 0), top, here.r);
-                float w = rip_side(c - ivec2(1, 0), top, here.r);
-                float n = rip_side(c + ivec2(0, 1), top, here.r);
-                float s = rip_side(c - ivec2(0, 1), top, here.r);
+                ivec2 block = (u_FieldInfo.xy + c) >> 2;
+                float e = rip_side(c + ivec2(1, 0), block, top, here.r);
+                float w = rip_side(c - ivec2(1, 0), block, top, here.r);
+                float n = rip_side(c + ivec2(0, 1), block, top, here.r);
+                float s = rip_side(c - ivec2(0, 1), block, top, here.r);
                 float next = ((e + w + n + s) * 0.5 - here.g) * u_Shift.w;
                 for (int i = 0; i < u_SplatCount; i++) {
                     vec2 d = vec2(c) + 0.5 - u_Splat[i].xy;
-                    next += u_Splat[i].w * exp(-dot(d, d) / max(u_Splat[i].z * u_Splat[i].z, 0.25));
+                    float r2 = max(u_Splat[i].z * u_Splat[i].z, 0.25);
+                    float d2 = dot(d, d);
+                    if (d2 < r2 * 8.0) {
+                        next += u_Splat[i].w * exp(-d2 / r2);
+                    }
                 }
                 // The edge of the grid absorbs instead of reflecting rings back.
                 vec2 edge = min(vec2(c), vec2(N - 1) - vec2(c));
                 next *= smoothstep(0.0, 6.0, min(edge.x, edge.y));
+                // 0.6.2: the grid reads its own last state, so a value that is not a number would never leave it.
+                if (!(abs(next) < 1000.0)) {
+                    next = 0.0;
+                }
                 fragColor = vec4(clamp(next, -1.0, 1.0), here.r, (e - w) * 0.5, (n - s) * 0.5);
             }
             """;

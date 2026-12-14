@@ -8,7 +8,10 @@ import com.solarbiscuit.atmosphera.torrente.TorrenteConfig;
 import com.solarbiscuit.atmosphera.torrente.style.Styles;
 import com.solarbiscuit.atmosphera.torrente.style.WaterStyle;
 import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.material.FogType;
 import net.minecraftforge.client.event.ViewportEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
@@ -33,9 +36,16 @@ public final class UnderwaterFog {
         return type == FogType.WATER && feature != null && feature.isActive();
     }
 
+    /** The camera's entity cannot see far (Blindness or Darkness). */
+    static boolean blinded(Minecraft mc) {
+        return mc.getCameraEntity() instanceof LivingEntity living
+                && (living.hasEffect(MobEffects.BLINDNESS) || living.hasEffect(MobEffects.DARKNESS));
+    }
+
     /** Distance: vanilla's (water vision, swamps) times the style and the option. Cancelled so Forge applies it. */
     private static void onFog(ViewportEvent.RenderFog event) {
-        if (!applies(event.getType())) {
+        // 0.6.0: Blindness and Darkness set the distance under water too; the style stretched it.
+        if (!applies(event.getType()) || blinded(Minecraft.getInstance())) {
             return;
         }
         WaterStyle style = Styles.active(AtmosClient.frame());

@@ -39,6 +39,15 @@ public final class Torrente {
             com.solarbiscuit.atmosphera.torrente.water.Ripples.release();
             com.solarbiscuit.atmosphera.torrente.water.Waterline.release();
         });
+        // 0.6.0 (T-11): switched off as a whole in Atmosphera Home: the features stop by themselves (the library), the
+        // reflection targets and the ripple grid are freed with them, and the post programs here.
+        MinecraftForge.EVENT_BUS.addListener((com.solarbiscuit.atmosphera.lib.feature.ModuleToggled e) -> {
+            if (e.is(MOD_ID) && !e.enabled()) {
+                com.solarbiscuit.atmosphera.torrente.water.Mirror.release();
+                com.solarbiscuit.atmosphera.torrente.water.Ripples.release();
+                com.solarbiscuit.atmosphera.torrente.water.Waterline.release();
+            }
+        });
         modBus.addListener((RegisterClientReloadListenersEvent e) -> e.registerReloadListener(new StyleLoader()));
     }
 
