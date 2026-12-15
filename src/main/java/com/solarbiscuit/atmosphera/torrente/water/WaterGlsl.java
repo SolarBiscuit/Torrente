@@ -316,7 +316,7 @@ final class WaterGlsl {
                 // 0.3.0: where the planar reflection has data, the scene above the water instead of the sky.
                 vec3 torrenteSkyCol = torrente_reflect.rgb;
                 if (torrente_reflect.a < 0.999) {
-                    // 0.2.5: the drawn sky and clouds (lib SkyView, from a sky mod such as Atmosphera), else the fog-to-sky blend.
+                    // 0.2.5: the drawn sky (lib SkyView, from a sky mod such as Atmosphera), else the fog-to-sky blend.
                     #ifdef ATMOS_SKY_VIEW
                     vec3 torrenteOpen = atmos_skyView(torrenteR);
                     #else
@@ -348,14 +348,14 @@ final class WaterGlsl {
 
                 // 0.6.0 (T-9): the sun itself in the mirror. The sky view holds no sun disc, so water showed none. Where the
                 // reflected ray meets the drawn sun (lib atmos_sunMirror: its direction and size), bent by the same waves
-                // as the rest of the reflection. Hidden by what the planar reflection shows in front of it, by clouds over
-                // the sun and by shadow. Fresnel share times 12, capped: the sun is far brighter than the sky, so it still
+                // as the rest of the reflection. Hidden by what the planar reflection shows in front of it, by rain
+                // (0.6.3: the sky hides its sun then) and by shadow. Fresnel share times 12, capped: the sun is far brighter than the sky, so it still
                 // shows where the water reflects little. Waves too fine for the distance spread it wider and dimmer.
                 if (torrente_Lod.z > 0.0 && torrenteSunUp > -0.02) {
                     float torrenteFarW = length(torrenteWorld - atmos_CameraPos.xyz) * 0.03;
                     float torrenteMirror = atmos_sunMirror(torrenteR, torrente_Surface.z * 0.05 * torrenteFarW / (1.0 + torrenteFarW));
                     torrenteMirror *= min(torrenteF * 12.0, 1.0) * torrente_Lod.z * torrenteOpenSky * (1.0 - torrente_reflect.a)
-                            * (1.0 - atmos_Cloud.x) * smoothstep(-0.02, 0.03, torrenteSunUp);
+                            * (1.0 - torrenteRain) * smoothstep(-0.02, 0.03, torrenteSunUp);
                     if (torrenteMirror > 0.002) {
                         torrenteMirror *= torrente_sunlit();
                         vec3 torrenteDisc = atmos_SunColor.w > 0.5
