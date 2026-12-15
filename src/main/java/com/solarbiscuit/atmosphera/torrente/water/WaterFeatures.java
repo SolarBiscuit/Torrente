@@ -76,12 +76,18 @@ public final class WaterFeatures {
                 .register();
         AtmosFeature caustics = AtmosFeature.builder(Torrente.MOD_ID, "caustics")
                 .provides(Capability.CAUSTICS)
-                .uses(AtmosFeature.Uses.TERRAIN_SHADER, AtmosFeature.Uses.MESH_BITS, AtmosFeature.Uses.FACE_NORMAL)
+                .uses(AtmosFeature.Uses.TERRAIN_SHADER, AtmosFeature.Uses.MESH_BITS, AtmosFeature.Uses.FACE_NORMAL,
+                        AtmosFeature.Uses.WORLD_PASS)
                 .switchedBy(TorrenteConfig.caustics)
                 .enabledWhen(() -> TorrenteConfig.caustics.enabled().get() && notVanilla())
                 .register();
         causticsFeature = caustics;
         shadingFeature = shading;
+        // 0.7.0 (T-16): the caustic pattern drawn once a frame into a tiling texture.
+        CausticMap.register(caustics);
+        // 0.7.0 (T-16): the water reads the scene copies only on its own surface: none are taken while no water is on screen.
+        com.solarbiscuit.atmosphera.lib.gpu.SceneTextures.fluidOnly(shading);
+        com.solarbiscuit.atmosphera.lib.gpu.SceneTextures.fluidOnly(refraction);
         // 0.2.1: exact water depth from the lib's column field (lib 0.5.0); kept running while caustics are active.
         com.solarbiscuit.atmosphera.lib.world.ColumnFieldShader.requireInTerrain(caustics);
         // 0.2.5: the drawn sky in the reflection (lib 0.8.0 SkyView; Atmosphera 0.4.0 "Mirror").
@@ -94,6 +100,7 @@ public final class WaterFeatures {
                         // 0.5.2: the reflection and ripple targets are freed while their feature is off.
                         Mirror.update();
                         Ripples.update();
+                        CausticMap.update();
                     }
                 });
         UnderwaterFog.feature = AtmosFeature.builder(Torrente.MOD_ID, "underwater_fog")
@@ -263,6 +270,11 @@ public final class WaterFeatures {
     }
 
     private static AtmosFeature causticsFeature;
+
+    /** The style's caustic edge sharpness this frame (1: as before 0.5.0), for the caustic map. */
+    static float causticSharpness() {
+        return frameStyle.causticSharpness();
+    }
     private static final Object COLUMN_OWNER = new Object();
     /** The smallest window (256 blocks): caustics fade out within the vanilla render distance anyway. */
     private static final int COLUMN_SIZE = 256;

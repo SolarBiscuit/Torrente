@@ -37,6 +37,7 @@ public final class Torrente {
         com.solarbiscuit.atmosphera.lib.options.AtmosReload.register(MOD_ID, () -> {
             com.solarbiscuit.atmosphera.torrente.water.Mirror.release();
             com.solarbiscuit.atmosphera.torrente.water.Ripples.release();
+            com.solarbiscuit.atmosphera.torrente.water.CausticMap.release();
             com.solarbiscuit.atmosphera.torrente.water.Waterline.release();
         });
         // 0.6.0 (T-11): switched off as a whole in Atmosphera Home: the features stop by themselves (the library), the
@@ -45,6 +46,7 @@ public final class Torrente {
             if (e.is(MOD_ID) && !e.enabled()) {
                 com.solarbiscuit.atmosphera.torrente.water.Mirror.release();
                 com.solarbiscuit.atmosphera.torrente.water.Ripples.release();
+                com.solarbiscuit.atmosphera.torrente.water.CausticMap.release();
                 com.solarbiscuit.atmosphera.torrente.water.Waterline.release();
             }
         });

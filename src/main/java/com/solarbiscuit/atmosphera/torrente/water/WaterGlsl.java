@@ -149,6 +149,16 @@ final class WaterGlsl {
             }
             // Caustic brightness at a surface point (one layer on LOW, two on HIGH).
             float torrente_causticAt(vec2 torrenteP) {
+                // 0.7.0 (T-16): read from the caustic map (CausticMap: both layers drawn once a frame, the edges already
+                // shaped) while it holds this frame's pattern; the cells per pixel below otherwise.
+                if (torrente_CausticMap.x > 0.5) {
+                    float torrenteM = texture(torrente_CausticTex, torrenteP * torrente_CausticMap.y).r;
+                    if (torrente_Caustics.w > 1.5) {
+                        torrenteM = 0.65 * torrenteM + 0.35 * texture(torrente_CausticTex,
+                                (torrenteP * 1.37 + vec2(3.1, 1.7)) * torrente_CausticMap.y).g;
+                    }
+                    return torrenteM;
+                }
                 // 0.5.0: sharper edges for styles that ask for them (torrente_CausticTint.a; 1 = as before).
                 float torrenteEdge = 1.0 / max(torrente_CausticTint.a, 0.25);
                 float torrenteC = 1.0 - smoothstep(0.0, 0.16 * torrenteEdge, torrente_cells(torrenteP, 1.4));
@@ -479,6 +489,7 @@ final class WaterGlsl {
 
     static final String FRAG_DECL_CAUSTICS = """
             in float torrente_vSky;
+            uniform sampler2D torrente_CausticTex;
             """ + CAUSTIC_HELPERS;
 
     /** Waves: vertex stage, translucent pass. Only top-surface heights move (see TORRENTE-DESIGN.md). */

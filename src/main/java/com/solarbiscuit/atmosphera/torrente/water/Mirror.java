@@ -111,6 +111,11 @@ public final class Mirror {
                         && TorrenteConfig.quality.get() != TorrenteConfig.Quality.LOW)
                 .register();
         PostPasses.register(feature, PostPasses.Stage.BEFORE_TRANSLUCENT, 10, "torrente_mirror", Mirror::render);
+        // 0.7.0 (T-16): near water reads the reflection only on its surface. LOD water reads the last one too, so while it
+        // may (LOD water on, and the reflection would be drawn: a plane below the camera, not under water) the copies
+        // the reflection is made from stay.
+        com.solarbiscuit.atmosphera.lib.gpu.SceneTextures.fluidOnly(feature);
+        com.solarbiscuit.atmosphera.lib.gpu.SceneTextures.demand(Mirror::servesLods);
         TerrainSamplers.request(feature, "torrente_MirrorTex", GL11C.GL_TEXTURE_2D, TerrainSamplers.Stage.FRAGMENT, 40,
                 () -> colour);
         ShaderSnippets.register(feature, ShaderHook.FRAG_DECL, ShaderSnippets.PASS_TRANSLUCENT, 11,
@@ -148,6 +153,15 @@ public final class Mirror {
         out[1] = DRAWN_VIEW.get(1, r);
         out[2] = DRAWN_VIEW.get(2, r);
         out[3] = DRAWN_VIEW.get(3, r);
+    }
+
+    /** 0.7.0 (T-16): the reflection would be drawn this frame for LOD water to read (render thread). */
+    private static boolean servesLods() {
+        if (Float.isNaN(plane) || !onLods()
+                || com.solarbiscuit.atmosphera.lib.client.CameraFluid.get() == FogType.WATER) {
+            return false;
+        }
+        return Minecraft.getInstance().gameRenderer.getMainCamera().getPosition().y > plane + 0.05;
     }
 
     /** True while LOD water reads the reflection (0.6.0): then near water needs no fade at the LOD edge. */
@@ -270,6 +284,11 @@ public final class Mirror {
         int scene = SceneTextures.colorTexture();
         RenderTargets.Scene target = RenderTargets.scene();
         if (depth == 0 || scene == 0 || !target.usable()) {
+            return;
+        }
+        if (!SceneTextures.isDepthValid() || !SceneTextures.isColorValid()) {
+            // 0.7.0 (T-16): the copies were skipped (no water on screen, and none for LOD water): nothing to reflect,
+            // and nothing would read it.
             return;
         }
         if (!SCATTER_PROGRAM.ready() || !RESOLVE_PROGRAM.ready()) {
