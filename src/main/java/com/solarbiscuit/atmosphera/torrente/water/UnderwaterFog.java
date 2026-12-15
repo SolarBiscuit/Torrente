@@ -57,7 +57,7 @@ public final class UnderwaterFog {
     /** Colour: towards the style colour, at the brightness vanilla computed (night, depth and effects carry over). */
     private static void onColor(ViewportEvent.ComputeFogColor event) {
         Camera camera = event.getCamera();
-        if (!applies(camera.getFluidInCamera()) || camera.getEntity() == null
+        if (!applies(com.solarbiscuit.atmosphera.lib.client.CameraFluid.get(camera)) || camera.getEntity() == null
                 || !(camera.getEntity().level() instanceof ClientLevel level)) {
             return;
         }

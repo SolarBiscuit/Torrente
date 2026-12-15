@@ -74,7 +74,7 @@ public final class Waterline {
             GlCalls.useProgram(PROGRAM.id());
             GL20C.glUniformMatrix4fv(PROGRAM.u(0), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
             // y: 1 with the eye under water, where vanilla already tints the view: then only the line is drawn.
-            boolean under = mc.gameRenderer.getMainCamera().getFluidInCamera()
+            boolean under = com.solarbiscuit.atmosphera.lib.client.CameraFluid.get()
                     == net.minecraft.world.level.material.FogType.WATER;
             GL20C.glUniform4f(PROGRAM.u(1), (float) (surface - camera.y), under ? 1f : 0f, light, 0f);
             GL20C.glUniform4f(PROGRAM.u(2), fog[0] * light, fog[1] * light, fog[2] * light, 0.35f);

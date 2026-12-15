@@ -176,7 +176,7 @@ public final class Mirror {
             planeCountdown = 4;
             choosePlane(camera);
         }
-        if (Float.isNaN(plane) || mc.gameRenderer.getMainCamera().getFluidInCamera() == FogType.WATER
+        if (Float.isNaN(plane) || com.solarbiscuit.atmosphera.lib.client.CameraFluid.get() == FogType.WATER
                 || camera.y < plane + 0.05) {
             return;
         }
@@ -251,7 +251,7 @@ public final class Mirror {
         Minecraft mc = Minecraft.getInstance();
         if (failed || SCATTER_PROGRAM.failed() || RESOLVE_PROGRAM.failed() || Float.isNaN(plane)
                 || Minecraft.useShaderTransparency() // 0.6.0: Fabulous draws the water into a target of its own
-                || mc.gameRenderer.getMainCamera().getFluidInCamera() == FogType.WATER) {
+                || com.solarbiscuit.atmosphera.lib.client.CameraFluid.get() == FogType.WATER) {
             return;
         }
         Vec3 camera = ctx.camera();
