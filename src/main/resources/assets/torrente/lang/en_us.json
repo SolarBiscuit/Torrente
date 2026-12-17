@@ -3,5 +3,6 @@
     "atmosphera.feature.torrente.refraction": "Water refraction",
     "atmosphera.feature.torrente.waves": "Water waves",
     "atmosphera.feature.torrente.caustics": "Caustics",
-    "atmosphera.feature.torrente.underwater_fog": "Underwater fog"
+    "atmosphera.feature.torrente.underwater_fog": "Underwater fog",
+    "atmosphera.feature.torrente.puddles": "Puddles"
 }

@@ -1,0 +1,197 @@
+package com.solarbiscuit.atmosphera.torrente.water;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.solarbiscuit.atmosphera.torrente.Torrente;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.server.packs.resources.SimplePreparableReloadListener;
+import net.minecraft.tags.TagKey;
+import net.minecraft.util.profiling.ProfilerFiller;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+
+import java.io.Reader;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 0.9.0 "Puddles": the block states whose top face can hold a puddle, as a table indexed by block-state id that the
+ * mesh threads read ({@link #holds}; published through a volatile field, so a mesh thread sees a whole table).
+ * <p>
+ * Rule: a full opaque cube ({@code isSolidRender}) without a fluid, plus the {@code surfaces} entries, minus the
+ * {@code never} entries. The entries come from {@code assets/<namespace>/puddles/*.json} of the mods and resource
+ * packs, lowest pack first; a copy with {@code "replace": true} drops the lower copies of the same file:
+ * <pre>{@code
+ * { "replace": false,
+ *   "surfaces": ["minecraft:dirt_path"],                       // not full cubes, but they hold puddles
+ *   "never":    ["minecraft:sand", "#minecraft:ice", "somemod:*"] }
+ * }</pre>
+ * Entries are a block id, {@code namespace:*} or {@code #namespace:tag}. Assets rather than data tags: a server without
+ * Torrente sends its own tags, which would drop ours. Tags are bound only once the server has sent them, so the table is
+ * built again on Forge's {@code TagsUpdatedEvent} ({@link #onTagsUpdated}); a changed table remeshes the loaded chunks.
+ * Whether rain reaches a face (roofs, trees, a carpet on top) is decided per pixel from the column field's rain top.
+ * <p>
+ * Same approach as Gale's {@code WavingLoader}, with a smaller entry syntax (no block-state properties); a candidate for
+ * a shared parser in the family audit "Concordance".
+ */
+public final class PuddleTable extends SimplePreparableReloadListener<PuddleTable.Lists> {
+    /** The entries of every file, in pack order (later entries win). */
+    record Lists(List<String> surfaces, List<String> never, int files) {
+    }
+
+    private static volatile byte[] table = new byte[0];
+    private static volatile Lists lists = new Lists(List.of(), List.of(), 0);
+
+    /** Mesh threads: whether this state's top face may hold a puddle. One array read; no allocation. */
+    static boolean holds(BlockState state) {
+        byte[] t = table;
+        int id = Block.getId(state);
+        return id >= 0 && id < t.length && t[id] != 0;
+    }
+
+    @Override
+    protected Lists prepare(ResourceManager manager, ProfilerFiller profiler) {
+        List<String> surfaces = new ArrayList<>();
+        List<String> never = new ArrayList<>();
+        int files = 0;
+        for (Map.Entry<ResourceLocation, List<Resource>> file
+                : manager.listResourceStacks("puddles", path -> path.getPath().endsWith(".json")).entrySet()) {
+            List<String> fileSurfaces = new ArrayList<>();
+            List<String> fileNever = new ArrayList<>();
+            for (Resource resource : file.getValue()) {
+                try (Reader reader = resource.openAsReader()) {
+                    JsonElement root = JsonParser.parseReader(reader);
+                    if (!root.isJsonObject()) {
+                        continue;
+                    }
+                    JsonObject json = root.getAsJsonObject();
+                    if (json.has("replace") && json.get("replace").getAsBoolean()) {
+                        fileSurfaces.clear();
+                        fileNever.clear();
+                    }
+                    read(json, "surfaces", fileSurfaces);
+                    read(json, "never", fileNever);
+                } catch (Exception e) {
+                    Torrente.LOGGER.warn("Puddles: could not read {} from {}: {}", file.getKey(), resource.sourcePackId(),
+                            e.toString());
+                }
+            }
+            surfaces.addAll(fileSurfaces);
+            never.addAll(fileNever);
+            files++;
+        }
+        return new Lists(List.copyOf(surfaces), List.copyOf(never), files);
+    }
+
+    private static void read(JsonObject json, String key, List<String> out) {
+        JsonElement e = json.get(key);
+        if (e == null || !e.isJsonArray()) {
+            return;
+        }
+        JsonArray a = e.getAsJsonArray();
+        for (JsonElement entry : a) {
+            if (entry.isJsonPrimitive()) {
+                out.add(entry.getAsString().trim());
+            }
+        }
+    }
+
+    @Override
+    protected void apply(Lists loaded, ResourceManager manager, ProfilerFiller profiler) {
+        lists = loaded;
+        rebuild("resource reload");
+    }
+
+    /** Render thread, on {@code TagsUpdatedEvent} from the server's packet: the {@code #tag} entries resolve now. */
+    public static void onTagsUpdated() {
+        rebuild("tags");
+    }
+
+    private static void rebuild(String when) {
+        Lists l = lists;
+        byte[] next = new byte[Block.BLOCK_STATE_REGISTRY.size()];
+        int failed = 0;
+        for (BlockState state : Block.BLOCK_STATE_REGISTRY) {
+            int id = Block.getId(state);
+            if (id < 0 || id >= next.length) {
+                continue;
+            }
+            try {
+                if (state.getFluidState().isEmpty() && state.isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) {
+                    next[id] = 1;
+                }
+            } catch (RuntimeException e) {
+                failed++; // a mod block that needs a real level: no puddles on it
+            }
+        }
+        for (String entry : l.surfaces()) {
+            apply(next, entry, (byte) 1);
+        }
+        for (String entry : l.never()) {
+            apply(next, entry, (byte) 0);
+        }
+        byte[] previous = table;
+        table = next;
+        if (Arrays.equals(previous, next)) {
+            return;
+        }
+        int count = 0;
+        for (byte b : next) {
+            count += b;
+        }
+        Torrente.LOGGER.info("Puddle table built ({}): {} of {} block states hold puddles, from {} file(s){}.", when,
+                count, next.length, l.files(), failed > 0 ? "; " + failed + " states could not be tested" : "");
+        // Chunks meshed with the old table keep its bits until rebuilt.
+        Minecraft mc = Minecraft.getInstance();
+        if (previous.length > 0 && mc.level != null && mc.levelRenderer != null) {
+            mc.levelRenderer.allChanged();
+        }
+    }
+
+    /** One entry: a block id, {@code namespace:*} or {@code #namespace:tag}. Unknown blocks and unbound tags are skipped. */
+    private static void apply(byte[] t, String entry, byte value) {
+        if (entry.startsWith("#")) {
+            ResourceLocation tag = ResourceLocation.tryParse(entry.substring(1));
+            if (tag != null) {
+                for (Holder<Block> holder : BuiltInRegistries.BLOCK.getTagOrEmpty(TagKey.create(Registries.BLOCK, tag))) {
+                    set(t, holder.value(), value);
+                }
+            }
+            return;
+        }
+        if (entry.endsWith(":*")) {
+            String namespace = entry.substring(0, entry.length() - 2);
+            for (Block block : BuiltInRegistries.BLOCK) {
+                if (BuiltInRegistries.BLOCK.getKey(block).getNamespace().equals(namespace)) {
+                    set(t, block, value);
+                }
+            }
+            return;
+        }
+        ResourceLocation id = ResourceLocation.tryParse(entry);
+        if (id != null) {
+            BuiltInRegistries.BLOCK.getOptional(id).ifPresent(block -> set(t, block, value));
+        }
+    }
+
+    private static void set(byte[] t, Block block, byte value) {
+        for (BlockState state : block.getStateDefinition().getPossibleStates()) {
+            int id = Block.getId(state);
+            if (id >= 0 && id < t.length) {
+                t[id] = value;
+            }
+        }
+    }
+}

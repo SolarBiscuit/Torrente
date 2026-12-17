@@ -56,7 +56,6 @@ public final class CausticMap {
     private static boolean failed;
     private static int tex;
     private static int fbo;
-    private static long drawnFrame = -1;
     /** The last frame the map was current (drawn, or its clock still close enough to the world's). */
     private static long currentFrame = -1;
     private static float drawnTime;
@@ -160,7 +159,7 @@ public final class CausticMap {
         } finally {
             saved.restore();
         }
-        drawnFrame = currentFrame = AtmosClient.frame();
+        currentFrame = AtmosClient.frame();
         drawnTime = time;
         if (stale) {
             // The frame block may already hold this frame's values (Voxy writes it before the sky): say the map is there.
@@ -221,7 +220,7 @@ public final class CausticMap {
             GpuResources.deleteTexture(tex);
         }
         fbo = tex = 0;
-        drawnFrame = currentFrame = -1;
+        currentFrame = -1;
     }
 
     /** Frees the programs and the map (the lib's shader reload); the next frame builds them again. */

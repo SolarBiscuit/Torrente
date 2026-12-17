@@ -101,6 +101,7 @@ public final class WaterFeatures {
                         Mirror.update();
                         Ripples.update();
                         CausticMap.update();
+                        Puddles.update(); // 0.9.0
                     }
                 });
         UnderwaterFog.feature = AtmosFeature.builder(Torrente.MOD_ID, "underwater_fog")
@@ -113,6 +114,8 @@ public final class WaterFeatures {
         Mirror.register(shading);
         Ripples.register();
         Waterline.register(UnderwaterFog.feature);
+        // 0.9.0 "Puddles": water films on open ground in the rain (a light bit of its own, see Puddles).
+        Puddles.register();
 
         FluidMeshHook waterSurface = surfaceHook();
         MeshHooks.registerFluid(shading, waterSurface);
@@ -253,9 +256,47 @@ public final class WaterFeatures {
             out[2] = s.causticTint()[2];
             out[3] = s.causticSharpness();
         });
+        FrameUniforms.vec4("torrente_Volume", "x: sunlight scattered in the water (0.8.0; 0 none)", out -> {
+            out[0] = frameStyle.scattering();
+            out[1] = 0f;
+            out[2] = 0f;
+            out[3] = 0f;
+        });
+        FrameUniforms.vec4("torrente_Cel", "x: cel bands (0/1), y: dither, z: highlight steps (0 smooth), w: color split",
+                out -> {
+            WaterStyle s = frameStyle;
+            out[0] = s.celBands();
+            out[1] = s.dither();
+            out[2] = s.highlightSteps() >= 2f ? (float) Math.floor(s.highlightSteps()) : 0f;
+            out[3] = TorrenteConfig.colorSplit.get() ? s.colorSplit() : 0f;
+        });
+        FrameUniforms.vec4("torrente_Storm", "x: swell slope (1 as before), y: swell peak (0 plain sines), "
+                + "z: whitecaps (0 none), w: light through the crests (1 as before)", out -> {
+            WaterStyle s = frameStyle;
+            out[0] = s.swellSlope();
+            out[1] = s.swellPeak();
+            out[2] = TorrenteConfig.foam.get() ? s.whitecaps() : 0f;
+            out[3] = s.crest();
+        });
+        FrameUniforms.vec4("torrente_Crest", "rgb: color of the light through the crests, a: how much it takes it "
+                + "(0: the water color)", out -> {
+            WaterStyle s = frameStyle;
+            out[0] = s.crestColor()[0];
+            out[1] = s.crestColor()[1];
+            out[2] = s.crestColor()[2];
+            out[3] = s.crestMix();
+        });
+        FrameUniforms.vec4("torrente_Deep", "rgb: deepest band color, a: ink rim and shore rings", out -> {
+            WaterStyle s = frameStyle;
+            out[0] = s.deepColor()[0];
+            out[1] = s.deepColor()[1];
+            out[2] = s.deepColor()[2];
+            out[3] = s.celBands() > 0.5f ? s.ink() : 0f;
+        });
         FrameUniforms.vec4("torrente_Mode", "x: depth mode (0 off, 1 Torrente, 2 Bathymetry)",
                 out -> out[0] = Styles.depthMode());
-        FrameUniforms.vec4("torrente_Swell", "xyz: amplitude weights of the three swell directions (downwind ones higher, sum of 0.5/0.3/0.2 kept)",
+        FrameUniforms.vec4("torrente_Swell", "xyz: amplitude weights of the three swell directions (downwind ones higher, sum of 0.5/0.3/0.2 kept), "
+                + "w: swell length (1 as before)",
                 WaterFeatures::writeSwell);
         FrameUniforms.vec4("torrente_Light", "x: crest glow, y: rain ring strength (0 when dry), z: caustic dispersion (HIGH), w: sky colour blend (0.5.0)",
                 WaterFeatures::writeLight);
@@ -322,6 +363,7 @@ public final class WaterFeatures {
      */
     private static void writeSwell(float[] out) {
         out[0] = out[1] = out[2] = 1f;
+        out[3] = frameStyle.swellLength();
         ClientLevel level = Minecraft.getInstance().level;
         if (level == null || !TorrenteConfig.windAligned.get()) {
             return;
@@ -358,7 +400,7 @@ public final class WaterFeatures {
             }
         }
         out[2] = TorrenteConfig.causticDispersion.get() && TorrenteConfig.quality.get() == TorrenteConfig.Quality.HIGH ? 1f : 0f;
-        out[3] = frameStyle == null ? 0f : frameStyle.skyBlend();
+        out[3] = frameStyle.skyBlend();
     }
 
     /** Columns tested for rain: the camera's and four 16 blocks away (rings are drawn within 40 blocks). */

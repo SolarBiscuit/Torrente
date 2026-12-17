@@ -9,9 +9,10 @@ public final class TorrenteConfig {
     /**
      * 0.5.0: Unbound became ATMOSPHERA, Aurora CELESTIAL, Reimagined VANILLA_PLUS; the old Vanilla Plus became VANILLA
      * (vanilla water outright: Torrente's water shading, waves, caustics and underwater fog stay off) and Glimmer was
-     * replaced by LAGOON. Saved values are converted once ({@link Torrente}).
+     * replaced by LAGOON. Saved values are converted once ({@link Torrente}). 0.8.0: VANILLA_PLUS retired (saved values
+     * become VANILLA; its file is in LegacyCode/Torrente/0.7.0-vanilla-plus/).
      */
-    public enum Style { ATMOSPHERA, LAGOON, CELESTIAL, VANILLA_PLUS, VANILLA, CUSTOM }
+    public enum Style { ATMOSPHERA, LAGOON, CELESTIAL, NAUTICUS, VANILLA, CUSTOM }
 
     public enum Quality { LOW, HIGH }
 
@@ -39,6 +40,7 @@ public final class TorrenteConfig {
     public static AtmosOption<Double> crestGlow;
     /** 0.5.8 (T-3): the sun and moon glint on the water, for every style. 0.5.9 (T-5): off by default. */
     public static AtmosOption<Double> sunGlint;
+    public static AtmosOption<Boolean> colorSplit;
     /** 0.6.0 (T-9): the sun's disc in the reflection. */
     public static AtmosOption<Double> sunReflection;
     public static AtmosOption<Boolean> rainRipples;
@@ -54,6 +56,9 @@ public final class TorrenteConfig {
     public static final float CAUSTIC_SCALE = 0.4f;
     public static AtmosConfig.FeatureSwitch underwaterFog;
     public static AtmosOption<Double> visibility;
+    /** 0.9.0 "Puddles". */
+    public static AtmosConfig.FeatureSwitch puddles;
+    public static AtmosOption<Double> puddleAmount;
 
     // Custom style (used while style = CUSTOM); same meaning as the keys in assets/torrente/styles/*.json.
     public static AtmosOption<Integer> colorR;
@@ -89,9 +94,9 @@ public final class TorrenteConfig {
                 "Styled water colour that deepens with depth, sky reflection, sun glints, ripples and shore foam.");
         style = config.choice("style", Style.ATMOSPHERA, ChangeTier.LIVE, "Water style",
                 "ATMOSPHERA: clear blue (RatPack). LAGOON: very clear water, bright blues and turquoise shallows, lively "
-                        + "caustics, and a colour that follows the sky (sunsets, overcast, night). CELESTIAL: turquoise "
-                        + "shallows, blue-violet depths (after Aurora Fantasy). VANILLA_PLUS: vanilla's texture with light "
-                        + "effects. VANILLA: vanilla water; Torrente's water shading, waves, caustics and underwater fog stay "
+                        + "caustics, and a colour that follows the sky (sunsets, overcast, night). CELESTIAL: stylized "
+                        + "night-sky water in hard bands, turquoise to indigo, with stepped highlights. NAUTICUS: dark, stormy open "
+                        + "sea: steep swell, foam streaks along the wind, green light through the crests. VANILLA: vanilla water; Torrente's water shading, waves, caustics and underwater fog stay "
                         + "off. CUSTOM: the values in the Custom style group.");
         config.fileOnly(true);
         styleNames = config.slider("style_names", 2, 1, 2, 1, ChangeTier.LIVE, "Style names version",
@@ -120,6 +125,9 @@ public final class TorrenteConfig {
         sunGlint = config.percent("sun_glint", 0.0, 0.0, 1.5, ChangeTier.LIVE, "Sun glint",
                 "Extra sparkle of the sun (and moon) on the waves, on top of the sun's reflection, for every water style "
                         + "(0% = off, the default).");
+        colorSplit = config.toggle("color_split", false, ChangeTier.LIVE, "Color splitting",
+                "Celestial only: what lies under the water splits into red, green and blue at the edges of the waves, as "
+                        + "through a prism (off by default). Styles that do not ask for it are not changed.");
         crestGlow = config.percent("crest_glow", 0.5, 0.0, 1.0, ChangeTier.LIVE, "Crest glow",
                 "Looking towards a low sun, light shines through the tops of the waves in the water's colour (0% = off). "
                         + "Needs water waves on.");
@@ -168,6 +176,14 @@ public final class TorrenteConfig {
                 "How far you can see under water, on top of the style's own value.");
         waterline = config.toggle("waterline", true, ChangeTier.LIVE, "Waterline",
                 "With your eyes right at the surface, the view splits at the water line: tinted below, clear above.");
+
+        config.section("puddles", "Puddles", "Puddles: water on open ground in the rain.");
+        puddles = config.featureSwitch("enabled", true, "Puddles",
+                "Rain leaves puddles on open ground (stone, grass, paths, planks; not on sand, snow or ice). They grow "
+                        + "with the rain, heavier rain fills them faster, and they dry over a few minutes after it. They "
+                        + "take the water style's color and mirror the sky and the sun.");
+        puddleAmount = config.percent("amount", 1.0, 0.0, 2.0, ChangeTier.LIVE, "Puddle amount",
+                "How much of the open ground puddles cover in full rain. 100% is the default; 200% floods most of it.");
 
         // 0.2.6: on the main page (was a page of its own). 0.5.0: a dropdown group with a heading per part; the TOML
         // section and keys are unchanged.

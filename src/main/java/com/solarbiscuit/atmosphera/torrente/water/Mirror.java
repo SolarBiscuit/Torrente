@@ -29,8 +29,6 @@ import org.lwjgl.opengl.GL30C;
 import org.lwjgl.opengl.GL42C;
 import org.lwjgl.system.MemoryStack;
 
-import java.nio.ByteBuffer;
-
 /**
  * Planar reflections, 0.3.0 "Mirror" (screen-space planar reflections, SSPR). Most water near the camera lies at one
  * height, so the opaque scene is reflected across that one horizontal plane in two full-screen fragment passes at the
@@ -82,7 +80,7 @@ public final class Mirror {
      * Sources seen only from above (a mirror sees them from below): 0 as before 0.6.0, 1 left out, 2 used only where
      * nothing else lands, darkened like an underside. Dev property {@code torrente_mirror_tops}.
      */
-    private static final int SEEN_FROM_ABOVE = Integer.parseInt(com.solarbiscuit.atmosphera.lib.client.DevFlags.text("torrente_mirror_tops", "2"));
+    private static final int SEEN_FROM_ABOVE = seenFromAbove();
     /** Key fields hold 13 bits a side. */
     private static final int MAX_SIDE = 8191;
     /** 0.5.5: true while {@link FrameUniforms#rewrite} re-runs {@link #writeSlot} after this frame's draw. */
@@ -91,14 +89,56 @@ public final class Mirror {
 
     // The plane: world y of the water surface, chosen from the column field and held steady.
     private static float plane = Float.NaN;
+    /**
+     * 0.8.1 (T-14): the plane the reflection is drawn at: the chosen one, or the last one while the reflection fades
+     * out after the choice dropped it.
+     */
+    private static float shownPlane = Float.NaN;
+    /** 0.8.1 (T-14): the reflection's strength (torrente_Mirror.z), eased in and out over {@link #FADE_SECONDS}. */
+    private static float strength;
+    private static final float FADE_SECONDS = 0.25f;
+    private static final com.solarbiscuit.atmosphera.lib.wind.RealClock FADE_CLOCK =
+            new com.solarbiscuit.atmosphera.lib.wind.RealClock(0.1f);
+    /** 0.8.1 (T-14): a chosen plane is kept this long after its water was last found (it was dropped at once). */
+    private static final long HOLD_NS = 1_000_000_000L;
+    private static long planeSeenAt;
     private static float candidate = Float.NaN;
     private static int candidateFrames;
     private static int planeCountdown;
     private static final Object COLUMN_OWNER = new Object();
-    private static final float[] TOPS = new float[289];
-    private static final int[] COUNTS = new int[289];
+    /** Distinct water heights of one choice and their votes; heights past the last slot are not counted. */
+    private static final int MAX_TOPS = 64;
+    private static final float[] TOPS = new float[MAX_TOPS];
+    private static final float[] VOTES = new float[MAX_TOPS];
+    /** 0.9.3: the same votes, each weighted by how much its column can mirror from the camera ({@link #grazing}). */
+    private static final float[] SCORES = new float[MAX_TOPS];
+    /**
+     * 0.8.1 (T-14): every column within this many blocks is read; beyond it, every 2nd in x and z of a grid fixed to the
+     * world (every 4th missed a 3-wide stream for good where the grid fell between its columns).
+     */
+    private static final int NEAR = 8;
+    private static final int FAR = 32;
+    /**
+     * 0.8.1 (T-14): the votes a height needs: 16 blocks of water near the camera (8 in front of it), or 8 far samples
+     * (4 in front). A 5x5 pond beside the camera or a 3-wide stream passing it always has them.
+     */
+    private static final float MIN_VOTES = 32f;
 
     private Mirror() {
+    }
+
+    /**
+     * 0.8.1: the dev property read safely. It was parsed in the static initializer, so a value that is not a number
+     * failed this class's initialization during mod construction and the game did not start.
+     */
+    private static int seenFromAbove() {
+        String text = com.solarbiscuit.atmosphera.lib.client.DevFlags.text("torrente_mirror_tops", "2");
+        try {
+            return Math.max(0, Math.min(2, Integer.parseInt(text.trim())));
+        } catch (NumberFormatException e) {
+            Torrente.LOGGER.warn("[Atmosphera] Torrente: torrente_mirror_tops={} is not 0, 1 or 2; using 2", text);
+            return 2;
+        }
     }
 
     static void register(AtmosFeature shading) {
@@ -157,11 +197,11 @@ public final class Mirror {
 
     /** 0.7.0 (T-16): the reflection would be drawn this frame for LOD water to read (render thread). */
     private static boolean servesLods() {
-        if (Float.isNaN(plane) || !onLods()
+        if (Float.isNaN(shownPlane) || strength <= 0f || !onLods()
                 || com.solarbiscuit.atmosphera.lib.client.CameraFluid.get() == FogType.WATER) {
             return false;
         }
-        return Minecraft.getInstance().gameRenderer.getMainCamera().getPosition().y > plane + 0.05;
+        return Minecraft.getInstance().gameRenderer.getMainCamera().getPosition().y > shownPlane + 0.05;
     }
 
     /** True while LOD water reads the reflection (0.6.0): then near water needs no fade at the LOD edge. */
@@ -180,73 +220,100 @@ public final class Mirror {
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
         if (level == null || feature == null || !feature.isActive()) {
-            plane = Float.NaN;
+            plane = shownPlane = Float.NaN;
+            strength = 0f;
+            FADE_CLOCK.reset();
             return;
         }
         Vec3 camera = mc.gameRenderer.getMainCamera().getPosition();
         ColumnField.use(COLUMN_OWNER, level, 256);
         // 0.5.5: a rewrite after this frame's draw only refreshes the "drawn" flag; the plane choice runs once a frame.
-        if (!rewriting && --planeCountdown <= 0) {
-            planeCountdown = 4;
-            choosePlane(camera);
+        if (!rewriting) {
+            if (--planeCountdown <= 0) {
+                planeCountdown = 4;
+                choosePlane(camera);
+            }
+            fade();
         }
-        if (Float.isNaN(plane) || com.solarbiscuit.atmosphera.lib.client.CameraFluid.get() == FogType.WATER
-                || camera.y < plane + 0.05) {
+        if (Float.isNaN(shownPlane) || com.solarbiscuit.atmosphera.lib.client.CameraFluid.get() == FogType.WATER
+                || camera.y < shownPlane + 0.05) {
             return;
         }
-        out[0] = (float) (plane - camera.y);
+        out[0] = (float) (shownPlane - camera.y);
         out[1] = drawnFrame >= 0 && com.solarbiscuit.atmosphera.lib.client.AtmosClient.frame() - drawnFrame <= 1 ? 1f : 0f;
-        out[2] = 1f;
+        out[2] = strength;
         out[3] = onLods() && colour != 0 && drawnFrame >= 0
                 && com.solarbiscuit.atmosphera.lib.client.AtmosClient.frame() - drawnFrame <= 2 ? 1f : 0f;
     }
 
     /**
-     * The most common water top among the columns within 32 blocks (every 4th column), held until another height has
-     * won for 10 choices in a row (about 40 frames), so the plane never flickers between two pools.
+     * The water top with the most votes (0.9.3: weighted, below) within 32 blocks, held until another height has won for 10 choices in a row
+     * (about 40 frames), so the plane never flickers between two pools.
+     * <p>
+     * 0.8.1 (T-14): reflections beside small water switched off after a one-block step. The columns read were every 4th
+     * one counted from the camera's own block, so the grid moved with each step, and a height needed more than 3 hits:
+     * beside a 3-wide stream one step dropped or found the plane 45% of the time, at a 7x7 pond 34%, and a 5x5 pond
+     * almost never had one. Now every column within {@link #NEAR} blocks is read (a vote each, two in front of the
+     * camera), and beyond it every 2nd column of a grid fixed to the world (4 votes each: the 4 columns it stands for,
+     * halved against the near ones; twice that in front). When no height has {@link #MIN_VOTES}, the plane is kept for
+     * {@link #HOLD_NS} before it is dropped, and the reflection then fades out ({@link #fade}).
+     * <p>
+     * 0.9.3 (T-14): of the heights with {@link #MIN_VOTES}, the one that can mirror the most wins, not the one with the
+     * most water: each vote is weighted by {@link #grazing}, and water at or above the eye (never drawn) cannot win. On a
+     * stream built 100 blocks above a lake, the lake's 1660 votes beat the stream's 284 and the plane sat at the lake,
+     * seen almost straight down, where it mirrors nothing: the stream showed no reflection at any step.
      */
     private static void choosePlane(Vec3 camera) {
-        if (!ColumnField.ready()) {
-            plane = Float.NaN;
-            return;
-        }
-        int cx = (int) Math.floor(camera.x);
-        int cz = (int) Math.floor(camera.z);
-        int n = 0;
-        for (int dz = -32; dz <= 32; dz += 4) {
-            for (int dx = -32; dx <= 32; dx += 4) {
-                int raw = ColumnField.waterRaw(cx + dx, cz + dz);
-                if (raw == 0) {
-                    continue;
-                }
-                float top = ColumnField.top(raw);
-                int i = 0;
-                while (i < n && Math.abs(TOPS[i] - top) > 0.01f) {
-                    i++;
-                }
-                if (i == n) {
-                    TOPS[n] = top;
-                    COUNTS[n] = 0;
-                    n++;
-                }
-                COUNTS[i]++;
-            }
-        }
         float best = Float.NaN;
-        int bestCount = 3;
-        for (int i = 0; i < n; i++) {
-            if (COUNTS[i] > bestCount) {
-                bestCount = COUNTS[i];
-                best = TOPS[i];
+        float planeVotes = 0f;
+        if (ColumnField.ready()) {
+            org.joml.Vector3f look = Minecraft.getInstance().gameRenderer.getMainCamera().getLookVector();
+            float lx = look.x();
+            float lz = look.z();
+            int cx = (int) Math.floor(camera.x);
+            int cz = (int) Math.floor(camera.z);
+            int n = 0;
+            for (int dz = -NEAR; dz <= NEAR; dz++) {
+                for (int dx = -NEAR; dx <= NEAR; dx++) {
+                    n = vote(camera, cx + dx, cz + dz, dx * lx + dz * lz, 2f, n);
+                }
             }
+            int x0 = Math.floorDiv(cx - FAR, 2) * 2;
+            int z0 = Math.floorDiv(cz - FAR, 2) * 2;
+            for (int z = z0; z <= cz + FAR; z += 2) {
+                for (int x = x0; x <= cx + FAR; x += 2) {
+                    int dx = x - cx;
+                    int dz = z - cz;
+                    if (Math.abs(dx) > NEAR || Math.abs(dz) > NEAR) {
+                        n = vote(camera, x, z, dx * lx + dz * lz, 4f, n);
+                    }
+                }
+            }
+            float bestScore = -1f;
+            for (int i = 0; i < n; i++) {
+                if (VOTES[i] >= MIN_VOTES && SCORES[i] > bestScore && camera.y >= TOPS[i] + 0.05) {
+                    bestScore = SCORES[i];
+                    best = TOPS[i];
+                }
+                if (!Float.isNaN(plane) && Math.abs(TOPS[i] - plane) <= 0.01f) {
+                    planeVotes = VOTES[i];
+                }
+            }
+        }
+        long now = System.nanoTime();
+        if (planeVotes >= MIN_VOTES) {
+            planeSeenAt = now;
         }
         if (Float.isNaN(best)) {
-            plane = Float.NaN;
             candidateFrames = 0;
+            if (!Float.isNaN(plane) && now - planeSeenAt > HOLD_NS) {
+                plane = Float.NaN;
+            }
             return;
         }
         if (Float.isNaN(plane)) {
             plane = best;
+            planeSeenAt = now;
         } else if (Math.abs(best - plane) > 0.01f) {
             if (Float.isNaN(candidate) || Math.abs(best - candidate) > 0.01f) {
                 candidate = best;
@@ -254,6 +321,7 @@ public final class Mirror {
             }
             if (++candidateFrames >= 10) {
                 plane = best;
+                planeSeenAt = now;
                 candidateFrames = 0;
             }
         } else {
@@ -261,15 +329,78 @@ public final class Mirror {
         }
     }
 
+    /**
+     * 0.8.1 (T-14): one column's vote for its water height. {@code ahead} is the column's offset along the camera's
+     * horizontal look direction: water in front of the camera, the water it looks at, counts twice. Returns the number
+     * of distinct heights. No allocation. 0.9.3: the vote weighted by {@link #grazing} goes to the height's score too.
+     */
+    private static int vote(Vec3 camera, int x, int z, float ahead, float votes, int n) {
+        int raw = ColumnField.waterRaw(x, z);
+        if (raw == 0) {
+            return n;
+        }
+        float top = ColumnField.top(raw);
+        int i = 0;
+        while (i < n && Math.abs(TOPS[i] - top) > 0.01f) {
+            i++;
+        }
+        if (i == n) {
+            if (n == MAX_TOPS) {
+                return n;
+            }
+            TOPS[n] = top;
+            VOTES[n] = 0f;
+            SCORES[n] = 0f;
+            n++;
+        }
+        float v = ahead > 0f ? votes * 2f : votes;
+        VOTES[i] += v;
+        SCORES[i] += v * grazing(camera.y - top, x + 0.5 - camera.x, z + 0.5 - camera.z);
+        return n;
+    }
+
+    /**
+     * 0.9.3 (T-14): how much a water column at this offset from the eye ({@code h} above it, {@code dx, dz} beside)
+     * can mirror: Schlick's Fresnel term without water's 2% floor, {@code (1 - cos)^5}, the cosine taken between the
+     * view ray and the vertical. Water seen at grazing angles mirrors almost everything; water far below, seen nearly
+     * straight down, almost nothing. The floor is left out: at 2% a large lake far below still outvoted a small stream
+     * at eye level by its area alone.
+     */
+    private static float grazing(double h, double dx, double dz) {
+        double c = Math.abs(h) / Math.sqrt(h * h + dx * dx + dz * dz + 1e-6);
+        double k = 1.0 - c;
+        double k2 = k * k;
+        return (float) (k2 * k2 * k);
+    }
+
+    /**
+     * 0.8.1 (T-14): once a frame. The reflection fades in over {@link #FADE_SECONDS} when a plane is chosen, and out
+     * at the last plane when the choice drops it, instead of switching on and off. A change between two heights stays
+     * immediate, as before.
+     */
+    private static void fade() {
+        float dt = FADE_CLOCK.step();
+        if (!Float.isNaN(plane)) {
+            shownPlane = plane;
+            strength = Math.min(1f, strength + dt / FADE_SECONDS);
+        } else {
+            strength = Math.max(0f, strength - dt / FADE_SECONDS);
+            if (strength <= 0f) {
+                shownPlane = Float.NaN;
+            }
+        }
+    }
+
     private static void render(PostPasses.Context ctx) {
         Minecraft mc = Minecraft.getInstance();
-        if (failed || SCATTER_PROGRAM.failed() || RESOLVE_PROGRAM.failed() || Float.isNaN(plane)
+        // 0.8.1 (T-14): drawn at the shown plane, which stays while the reflection fades out.
+        if (failed || SCATTER_PROGRAM.failed() || RESOLVE_PROGRAM.failed() || Float.isNaN(shownPlane) || strength <= 0f
                 || Minecraft.useShaderTransparency() // 0.6.0: Fabulous draws the water into a target of its own
                 || com.solarbiscuit.atmosphera.lib.client.CameraFluid.get() == FogType.WATER) {
             return;
         }
         Vec3 camera = ctx.camera();
-        float planeRel = (float) (plane - camera.y);
+        float planeRel = (float) (shownPlane - camera.y);
         if (planeRel > -0.05f) {
             return;
         }
@@ -298,7 +429,9 @@ public final class Mirror {
         while (Math.max(target.width(), target.height()) / divisor > MAX_SIDE) {
             divisor++;
         }
-        float vanillaFar = farPlane(ctx.projection());
+        // 0.8.0: the untilted far plane; the matrix's own terms are tilted on hit frames (lib 0.17.6), which made this
+        // negative and the LOD split below NaN.
+        float vanillaFar = FrameUniforms.farPlane(ctx.projection());
         float lodFar = com.solarbiscuit.atmosphera.lib.compat.lod.LodHost.farDistance(frame);
         int lodDepth = com.solarbiscuit.atmosphera.lib.compat.lod.LodHost.depthTexture(frame);
         if (!ensureTargets(Math.max(1, target.width() / divisor), Math.max(1, target.height() / divisor))) {
@@ -378,11 +511,6 @@ public final class Mirror {
                 rewriting = false;
             }
         }
-    }
-
-    /** The far clip distance of a perspective projection (blocks). */
-    private static float farPlane(org.joml.Matrix4f p) {
-        return p.m32() / (p.m22() + 1f);
     }
 
     /**
@@ -466,7 +594,9 @@ public final class Mirror {
      * was used for up to four frames. CPU state only.
      */
     private static void leaveLevel() {
-        plane = Float.NaN;
+        plane = shownPlane = Float.NaN;
+        strength = 0f; // 0.8.1: no fade carried into the next world
+        FADE_CLOCK.reset();
         candidate = Float.NaN;
         candidateFrames = 0;
         planeCountdown = 0;

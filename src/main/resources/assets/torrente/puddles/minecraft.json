@@ -1,0 +1,31 @@
+{
+  "replace": false,
+  "surfaces": [
+    "minecraft:dirt_path",
+    "minecraft:farmland"
+  ],
+  "never": [
+    "minecraft:sand",
+    "minecraft:red_sand",
+    "minecraft:suspicious_sand",
+    "#minecraft:sand",
+    "minecraft:gravel",
+    "minecraft:suspicious_gravel",
+    "minecraft:ice",
+    "minecraft:packed_ice",
+    "minecraft:blue_ice",
+    "#minecraft:ice",
+    "minecraft:snow_block",
+    "minecraft:powder_snow",
+    "minecraft:soul_sand",
+    "minecraft:soul_soil",
+    "minecraft:magma_block",
+    "minecraft:sponge",
+    "minecraft:wet_sponge",
+    "minecraft:hay_block",
+    "#minecraft:wool",
+    "minecraft:slime_block",
+    "minecraft:honey_block",
+    "minecraft:dried_kelp_block"
+  ]
+}

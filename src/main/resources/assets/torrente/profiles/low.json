@@ -2,5 +2,6 @@
   "water.quality": "LOW",
   "water.mirror": false,
   "water.mirror_resolution": "HALF",
-  "water.refraction": false
+  "water.refraction": false,
+  "puddles.enabled": false
 }
