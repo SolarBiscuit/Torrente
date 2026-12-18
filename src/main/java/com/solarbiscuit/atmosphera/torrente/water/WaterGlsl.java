@@ -436,16 +436,29 @@ final class WaterGlsl {
                 // shows where the water reflects little. Waves too fine for the distance spread it wider and dimmer.
                 if (torrente_Lod.z > 0.0 && torrenteSunUp > -0.02) {
                     float torrenteFarW = length(torrenteWorld - atmos_CameraPos.xyz) * 0.03;
-                    float torrenteMirror = atmos_sunMirror(torrenteR, torrente_Surface.z * 0.05 * torrenteFarW / (1.0 + torrenteFarW));
+                    float torrenteRough = torrente_Surface.z * 0.05 * torrenteFarW / (1.0 + torrenteFarW);
+                    float torrenteMirror = atmos_sunMirror(torrenteR, torrenteRough);
+                    // 0.9.4 (T-9 with Atmosphera 0.18.4's golden sun): the disc's own shape (the widening's dimming taken
+                    // out: 1 at the center, about 0.55 at the limb, under 0.35 in the corona) picks white-gold to gold,
+                    // as the sky draws it; and a wide sheen at 1% of the peak (the sky glow's 11.5 degree lobe).
+                    float torrenteR2 = atmos_SunDisc.x * atmos_SunDisc.x;
+                    float torrenteShape = torrenteMirror * (torrenteR2 + torrenteRough * torrenteRough) / max(torrenteR2, 1e-8);
+                    vec3 torrenteLimb = mix(vec3(1.00, 0.97, 0.90), vec3(1.00, 0.80, 0.50),
+                            pow(clamp((1.0 - torrenteShape) / 0.65, 0.0, 1.0), 1.5));
+                    vec3 torrenteSunD = torrenteR - atmos_SunDir.xyz;
+                    torrenteMirror += 0.01 * exp(-dot(torrenteSunD, torrenteSunD) * 12.5);
                     torrenteMirror *= min(torrenteF * 12.0, 1.0) * torrente_Lod.z * torrenteOpenSky * (1.0 - torrente_reflect.a)
                             * (1.0 - torrenteRain) * smoothstep(-0.02, 0.03, torrenteSunUp);
-                    // 0.8.0 (Celestial): a hard-edged sun in the mirror, capped below full white.
-                    if (torrente_Cel.z > 0.5) torrenteMirror = step(0.3, torrenteMirror) * 0.85;
+                    // 0.8.0 (Celestial): a hard-edged sun in the mirror, capped below full white (no gold, no sheen).
+                    if (torrente_Cel.z > 0.5) {
+                        torrenteMirror = step(0.3, torrenteMirror) * 0.85;
+                        torrenteLimb = vec3(1.0);
+                    }
                     if (torrenteMirror > 0.002) {
                         torrenteMirror *= torrente_sunlit();
-                        vec3 torrenteDisc = atmos_SunColor.w > 0.5
+                        vec3 torrenteDisc = (atmos_SunColor.w > 0.5
                                 ? atmos_SunColor.rgb / max(max(atmos_SunColor.r, max(atmos_SunColor.g, atmos_SunColor.b)), 1e-3)
-                                : torrenteSunCol;
+                                : torrenteSunCol) * torrenteLimb;
                         torrenteRgb = mix(torrenteRgb, torrenteDisc, torrenteMirror);
                         torrenteAlpha = max(torrenteAlpha, torrenteMirror);
                         torrentePremul = mix(torrentePremul, torrenteDisc, torrenteMirror);
