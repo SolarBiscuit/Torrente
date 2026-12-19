@@ -440,13 +440,13 @@ final class WaterGlsl {
                     float torrenteMirror = atmos_sunMirror(torrenteR, torrenteRough);
                     // 0.9.4 (T-9 with Atmosphera 0.18.4's golden sun): the disc's own shape (the widening's dimming taken
                     // out: 1 at the center, about 0.55 at the limb, under 0.35 in the corona) picks white-gold to gold,
-                    // as the sky draws it; and a wide sheen at 1% of the peak (the sky glow's 11.5 degree lobe).
+                    // as the sky draws it. 0.9.6: only while the sun is golden (lib 0.17.8 atmos_SunDisc.y, Lumis's
+                    // Golden sun switch; an older lib reads 0, the white 0.9.3 mirror), without a branch. The 1% sheen
+                    // (the sky glow's 11.5 degree lobe, gone in Atmosphera 0.18.5) is gone: LegacyCode/Torrente/0.9.5-sheen.
                     float torrenteR2 = atmos_SunDisc.x * atmos_SunDisc.x;
                     float torrenteShape = torrenteMirror * (torrenteR2 + torrenteRough * torrenteRough) / max(torrenteR2, 1e-8);
-                    vec3 torrenteLimb = mix(vec3(1.00, 0.97, 0.90), vec3(1.00, 0.80, 0.50),
-                            pow(clamp((1.0 - torrenteShape) / 0.65, 0.0, 1.0), 1.5));
-                    vec3 torrenteSunD = torrenteR - atmos_SunDir.xyz;
-                    torrenteMirror += 0.01 * exp(-dot(torrenteSunD, torrenteSunD) * 12.5);
+                    vec3 torrenteLimb = mix(vec3(1.0), mix(vec3(1.00, 0.97, 0.90), vec3(1.00, 0.80, 0.50),
+                            pow(clamp((1.0 - torrenteShape) / 0.65, 0.0, 1.0), 1.5)), atmos_SunDisc.y);
                     torrenteMirror *= min(torrenteF * 12.0, 1.0) * torrente_Lod.z * torrenteOpenSky * (1.0 - torrente_reflect.a)
                             * (1.0 - torrenteRain) * smoothstep(-0.02, 0.03, torrenteSunUp);
                     // 0.8.0 (Celestial): a hard-edged sun in the mirror, capped below full white (no gold, no sheen).
@@ -688,9 +688,14 @@ final class WaterGlsl {
                         }
                         float torrenteOpen = 0.0;
                 #ifdef ATMOS_COLUMN_FIELD
-                        // Rain reaches the face: it is at or above its column's rain top (a roof, a tree or a carpet
-                        // over it keeps it dry).
+                        // Rain reaches the face: it is at or above its column's rain top (a roof or a carpet over it
+                        // keeps it dry). 0.9.5: trees and huge mushrooms let the rain through (it drips from the leaves),
+                        // so puddles form under them too; with lib 0.17.7 or older they keep the ground dry.
+                #ifdef ATMOS_RAIN_CANOPY
+                        float torrenteTop = atmos_rainTopUnderCanopy(torrenteRel + vec3(0.0, 0.5, 0.0));
+                #else
                         float torrenteTop = atmos_rainTop(torrenteRel + vec3(0.0, 0.5, 0.0));
+                #endif
                         float torrenteY = torrenteRel.y + atmos_CameraPos.y;
                         torrenteOpen = torrenteTop > -1e8 ? smoothstep(torrenteTop - 0.25, torrenteTop + 0.05, torrenteY) : 0.0;
                 #endif
@@ -897,8 +902,13 @@ final class WaterGlsl {
                     #ifdef ATMOS_COLUMN_FIELD
                         // 0.2.2: rain reaches the surface when nothing stands above it (the rain top of a water
                         // column is its surface; under a roof or a tree it is higher). 0.6.0: only where rings are drawn.
+                        // 0.9.7: under a tree's leaves or a mushroom cap the rain goes on down (lib 0.17.8 canopy depth).
                         if (torrente_Light.y > 0.0 && torrenteDist < 40.0 && torrenteGeo.y > 0.5) {
+                    #ifdef ATMOS_RAIN_CANOPY
+                            float torrenteRainTop = atmos_rainTopUnderCanopy(torrenteRel);
+                    #else
                             float torrenteRainTop = atmos_rainTop(torrenteRel);
+                    #endif
                             torrente_rainSky = torrenteRainTop > -1e8
                                     ? smoothstep(torrenteRainTop - 0.6, torrenteRainTop - 0.2, torrenteRel.y + atmos_CameraPos.y)
                                     : -1.0;
