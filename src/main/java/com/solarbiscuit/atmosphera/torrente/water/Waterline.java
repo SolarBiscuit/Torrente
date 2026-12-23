@@ -1,6 +1,7 @@
 package com.solarbiscuit.atmosphera.torrente.water;
 
 import com.solarbiscuit.atmosphera.lib.client.AtmosClient;
+import com.solarbiscuit.atmosphera.lib.client.CameraFluid;
 import com.solarbiscuit.atmosphera.lib.gpu.PostProgram;
 import com.solarbiscuit.atmosphera.lib.world.WaterColumn;
 import com.solarbiscuit.atmosphera.lib.feature.AtmosFeature;
@@ -16,6 +17,7 @@ import com.solarbiscuit.atmosphera.torrente.style.WaterStyle;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.material.FogType;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL14C;
@@ -49,6 +51,11 @@ public final class Waterline {
                 || UnderwaterFog.blinded(mc)) {
             return;
         }
+        // 0.10.0 (TOR-012): in lava or powder snow beside water the screen shows neither side of the line.
+        FogType fluid = CameraFluid.get();
+        if (fluid == FogType.LAVA || fluid == FogType.POWDER_SNOW) {
+            return;
+        }
         Vec3 camera = ctx.camera();
         float surface = WaterColumn.surfaceNear(level, net.minecraft.util.Mth.floor(camera.x),
                 net.minecraft.util.Mth.floor(camera.y), net.minecraft.util.Mth.floor(camera.z), POS);
@@ -71,8 +78,7 @@ public final class Waterline {
             GlCalls.useProgram(PROGRAM.id());
             GL20C.glUniformMatrix4fv(PROGRAM.u(0), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
             // y: 1 with the eye under water, where vanilla already tints the view: then only the line is drawn.
-            boolean under = com.solarbiscuit.atmosphera.lib.client.CameraFluid.get()
-                    == net.minecraft.world.level.material.FogType.WATER;
+            boolean under = fluid == FogType.WATER;
             GL20C.glUniform4f(PROGRAM.u(1), (float) (surface - camera.y), under ? 1f : 0f, light, 0f);
             GL20C.glUniform4f(PROGRAM.u(2), fog[0] * light, fog[1] * light, fog[2] * light, 0.35f);
             GL11C.glDisable(GL11C.GL_DEPTH_TEST);
@@ -85,8 +91,6 @@ public final class Waterline {
             saved.restore();
         }
     }
-
-
 
     /** How bright the light at the eye makes things, 0.05-1: sky light by the time of day, or block light. */
     private static float light(ClientLevel level, float partial) {
@@ -112,11 +116,19 @@ public final class Waterline {
             void main() {
                 // This pixel's point on the near plane, relative to the camera, against the surface.
                 vec4 near = u_InvViewProj * vec4(v_Uv * 2.0 - 1.0, -1.0, 1.0);
-                float h = near.y / near.w - u_Surface.x;
+                vec3 p = near.xyz / near.w;
+                float h = p.y - u_Surface.x;
                 // In pixels from the line, so the line keeps its width whatever the near plane's distance.
                 float px = h / max(fwidth(h), 1e-7);
                 float under = (1.0 - smoothstep(-0.5, 0.5, px)) * (1.0 - u_Surface.y);
                 float line = 1.0 - smoothstep(0.5, 2.0, abs(px));
+                // 0.10.0 (TOR-004): looking straight up or down the near plane lies level with the surface, and every pixel
+                // can be "on the line" at once. The line needs a plane that cuts the surface: its height must change across
+                // the screen, against the size of a pixel on it (the cosine of the pitch: gone within about half a degree
+                // of straight up or down, whole from about one).
+                vec3 dx = dFdx(p);
+                vec3 dy = dFdy(p);
+                line *= smoothstep(0.008, 0.02, length(vec2(dx.y, dy.y)) / max(max(length(dx), length(dy)), 1e-12));
                 vec3 col = mix(u_Fog.rgb, vec3(0.92, 0.97, 1.0) * u_Surface.z, line);
                 fragColor = vec4(col, max(under * u_Fog.a, line * 0.6));
             }

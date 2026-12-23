@@ -70,6 +70,20 @@ public final class Styles {
         return changed;
     }
 
+    /** 0.10.0: the caustic pattern in use: the option's, or under AUTO the water style's own. */
+    public static CausticStyle causticStyle(WaterStyle style) {
+        return causticStyle(TorrenteConfig.causticPattern.get(), style);
+    }
+
+    static CausticStyle causticStyle(TorrenteConfig.CausticPattern option, WaterStyle style) {
+        return switch (option) {
+            case AUTO -> style.causticStyle();
+            case ATMOSPHERA -> CausticStyle.ATMOSPHERA;
+            case NATURALE -> CausticStyle.NATURALE;
+            case TROPICAL -> CausticStyle.TROPICAL;
+        };
+    }
+
     public static int depthMode() {
         return switch (TorrenteConfig.depthMode.get()) {
             case OFF -> DEPTH_OFF;

@@ -12,7 +12,7 @@ Torrente is the water mod of the [Atmosphera](https://github.com/SolarBiscuit/At
 
 ### Color and depth
 
-- **Water styles.** Atmosphera (the default), Lagoon, Celestial, Nauticus, Vanilla and a fully editable Custom style. Lagoon is very clear water with bright blues, turquoise shallows, sharp caustics and a color that follows the sky and fog. Celestial is stylized night-sky water: hard turquoise-to-indigo depth bands, stepped highlights, an ink rim at the shore, and optional color splitting. Nauticus is a dark, stormy open sea: a long, steep swell, broken foam lanes along the wind, and green light through the crests. Vanilla is vanilla water with Torrente's effects off. Styles are JSON files, so a resource pack can replace or add them.
+- **Water styles.** Atmosphera (the default), Lagoon, Celestial, Nauticus, Vanilla and a fully editable Custom style. Lagoon is very clear water with bright blues, turquoise shallows, sharp caustics and a color that follows the sky and fog. Celestial is stylized night-sky water: hard turquoise-to-indigo depth bands, stepped highlights, a faint line at the shore, and optional color splitting. Nauticus is a dark, stormy open sea: a long, steep swell, broken foam lanes along the wind, and green light through the crests. Vanilla is vanilla water with Torrente's effects off. Styles are JSON files, so a resource pack can replace or add them.
 - **Depth absorption.** Per-channel Beer-Lambert absorption over the real view thickness, from the scene depth. Shallow water is clear and deep water takes its color.
 - **Underwater fog** in the style's color, with the visibility set by the style.
 - **Exact depth for every effect.** Depth comes from the world's own water column instead of a skylight guess, so lit caves and the water under overhangs behave correctly.
@@ -36,6 +36,7 @@ Torrente is the water mod of the [Atmosphera](https://github.com/SolarBiscuit/At
 
 ### Caustics
 
+- **Three caustic styles.** Atmosphera is a fine net of thin lines, Naturale slow and uneven threads, Tropical a large, bright net with soft halos. By default the pattern goes with the water style (Lagoon Tropical, Nauticus Naturale, the others Atmosphera); a resource pack picks one with `caustic_style`.
 - **Caustics along the sun.** The pattern is looked up where the refracted sun ray meets the surface, so it moves with the sun and lines up with shadows. Walls show a proper slice of it, and faces are lit by their angle to the ray.
 - **Dispersion** (HIGH quality, off by default): red and blue focus a little apart, for colored edges in shallow water.
 - **Underwater shafts.** With Lumis, sun beams under water use the style's density and absorption color, modulated by the caustics.
@@ -74,7 +75,7 @@ Options are in Video Settings (a page per mod, and Atmosphera Home for all of th
 
 - Minecraft **1.20.1** with Forge **47.x**
 - Java **17** or newer
-- [AtmospheraLib](https://github.com/SolarBiscuit/AtmospheraLib) **0.17.6** or newer, 0.17.8 for puddles and rain rings under trees (current builds: Torrente 0.9.7, AtmospheraLib 0.19.0)
+- [AtmospheraLib](https://github.com/SolarBiscuit/AtmospheraLib) **0.19.0** or newer (current builds: Torrente 0.10.0, AtmospheraLib 0.19.0)
 - An Embeddium-based terrain renderer (developed and tested with Xenon 0.3.31)
 - Optional: Gale for wind-aligned waves, Lumis (its underwater shafts take Torrente's water color), Atmosphera (its sky in the reflections), Stratos (rain rings follow its rain intensity), NeoVoxy for LOD water
 

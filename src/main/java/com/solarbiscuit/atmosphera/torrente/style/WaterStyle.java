@@ -1,9 +1,14 @@
 package com.solarbiscuit.atmosphera.torrente.style;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
+import com.solarbiscuit.atmosphera.lib.util.AtmosJson;
+import com.solarbiscuit.atmosphera.lib.util.JsonPresets;
 import com.solarbiscuit.atmosphera.torrente.TorrenteConfig;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
  * One water look. Every value is a live uniform (no recompile, no remesh). Colours are 0..1 sRGB, as Minecraft
@@ -50,6 +55,7 @@ import com.solarbiscuit.atmosphera.torrente.TorrenteConfig;
  * @param crestColor       0.8.0: the color of the light through the crests
  * @param crestMix         0.8.0: 0..1, how much the crests' light takes {@code crestColor} (0: the water color, as before)
  * @param crest            0.8.0: 0..3, strength of the light through the crests (1: as before)
+ * @param causticStyle     0.10.0: the caustic pattern while the caustics.style option is AUTO
  */
 public record WaterStyle(float[] waterColor, float biomeTint, float opacity, float[] absorption, float reflection,
                          float specular, float waveNormals, float texture, float refraction, float foam,
@@ -58,13 +64,24 @@ public record WaterStyle(float[] waterColor, float biomeTint, float opacity, flo
                          float causticSharpness, float[] causticTint, float scattering, float[] deepColor,
                          float celBands, float dither, float highlightSteps, float ink, float colorSplit,
                          float swellSlope, float swellPeak, float swellLength, float whitecaps, float[] crestColor,
-                         float crestMix, float crest) {
+                         float crestMix, float crest, CausticStyle causticStyle) {
+
+    /** 0.10.0: the arrays are copied, so no two styles (nor {@link #FALLBACK}) share one. Readers must not write to them. */
+    public WaterStyle {
+        waterColor = waterColor.clone();
+        absorption = absorption.clone();
+        fogColor = fogColor.clone();
+        shallowColor = shallowColor.clone();
+        causticTint = causticTint.clone();
+        deepColor = deepColor.clone();
+        crestColor = crestColor.clone();
+    }
 
     /** Neutral clear blue, used for any value a style file leaves out or gets wrong. */
     public static final WaterStyle FALLBACK = new WaterStyle(rgb(0x2E6EB8), 0.6f, 0.35f,
             new float[]{0.25f, 0.09f, 0.06f}, 1f, 1f, 0.6f, 0.2f, 1f, 0.5f, 1f, 1f, 10f, rgb(0x14467F), 0.7f, 1.2f,
             rgb(0x2E6EB8), 0f, 0f, 1f, new float[]{1f, 1f, 1f}, 0f, rgb(0x14467F), 0f, 0f, 0f, 0f, 0f,
-            1f, 0f, 1f, 0f, rgb(0x2E6EB8), 0f, 1f);
+            1f, 0f, 1f, 0f, rgb(0x2E6EB8), 0f, 1f, CausticStyle.ATMOSPHERA);
 
     /**
      * 0.5.0: the VANILLA style's values. Its water features are off, so only what other mods read matters: no
@@ -72,45 +89,53 @@ public record WaterStyle(float[] waterColor, float biomeTint, float opacity, flo
      */
     public static final WaterStyle NEUTRAL = new WaterStyle(rgb(0x3F76E4), 1f, 0.6f, new float[]{0f, 0f, 0f}, 0f, 0f, 0f,
             1f, 0f, 0f, 0f, 1f, 10f, rgb(0x3F76E4), 0f, 1f, rgb(0x3F76E4), 0f, 0f, 1f, new float[]{1f, 1f, 1f}, 0f,
-            rgb(0x3F76E4), 0f, 0f, 0f, 0f, 0f, 1f, 0f, 1f, 0f, rgb(0x3F76E4), 0f, 1f);
+            rgb(0x3F76E4), 0f, 0f, 0f, 0f, 0f, 1f, 0f, 1f, 0f, rgb(0x3F76E4), 0f, 1f, CausticStyle.ATMOSPHERA);
 
-    public static WaterStyle fromJson(JsonObject json, WaterStyle base) {
-        return new WaterStyle(
-                color(json, "water_color", base.waterColor),
-                num(json, "biome_tint", base.biomeTint, 0f, 1f),
-                num(json, "opacity", base.opacity, 0f, 1f),
-                vec3(json, "absorption", base.absorption),
-                num(json, "reflection", base.reflection, 0f, 1f),
-                num(json, "specular", base.specular, 0f, 4f),
-                num(json, "wave_normals", base.waveNormals, 0f, 4f),
-                num(json, "texture", base.texture, 0f, 1f),
-                num(json, "refraction", base.refraction, 0f, 4f),
-                num(json, "foam", base.foam, 0f, 1f),
-                num(json, "caustics", base.caustics, 0f, 4f),
-                num(json, "caustic_scale", base.causticScale, 0.1f, 4f),
-                num(json, "caustic_fade", base.causticFade, 1f, 15f),
-                color(json, "fog_color", base.fogColor),
-                num(json, "fog_mix", base.fogMix, 0f, 1f),
-                num(json, "fog_distance", base.fogDistance, 0.1f, 4f),
-                color(json, "shallow_color", base.shallowColor),
-                num(json, "shallow_mix", base.shallowMix, 0f, 1f),
-                num(json, "sky_blend", base.skyBlend, 0f, 1f),
-                num(json, "caustic_sharpness", base.causticSharpness, 0.25f, 4f),
-                color(json, "caustic_tint", base.causticTint),
-                num(json, "scattering", base.scattering, 0f, 2f),
-                color(json, "deep_color", base.deepColor),
-                num(json, "cel_bands", base.celBands, 0f, 1f),
-                num(json, "dither", base.dither, 0f, 1f),
-                num(json, "highlight_steps", base.highlightSteps, 0f, 8f),
-                num(json, "ink", base.ink, 0f, 1f),
-                num(json, "color_split", base.colorSplit, 0f, 2f),
-                num(json, "swell_slope", base.swellSlope, 0.5f, 4f),
-                num(json, "swell_peak", base.swellPeak, 0f, 3f),
-                num(json, "swell_length", base.swellLength, 0.5f, 3f),
-                num(json, "whitecaps", base.whitecaps, 0f, 2f),
-                color(json, "crest_color", base.crestColor),
-                num(json, "crest_mix", base.crestMix, 0f, 1f),
-                num(json, "crest", base.crest, 0f, 3f));
+    /**
+     * A style file. A key that is missing keeps {@code base}'s value; one that is misspelled or holds the wrong kind of value
+     * does too, and is named in {@code ignored} (0.10.0; it was dropped without a word).
+     */
+    public static WaterStyle fromJson(JsonObject json, WaterStyle base, List<String> ignored) {
+        Keys keys = new Keys(json, ignored);
+        WaterStyle style = new WaterStyle(
+                keys.color("water_color", base.waterColor),
+                keys.num("biome_tint", base.biomeTint, 0f, 1f),
+                keys.num("opacity", base.opacity, 0f, 1f),
+                keys.vec3("absorption", base.absorption),
+                keys.num("reflection", base.reflection, 0f, 1f),
+                keys.num("specular", base.specular, 0f, 4f),
+                keys.num("wave_normals", base.waveNormals, 0f, 4f),
+                keys.num("texture", base.texture, 0f, 1f),
+                keys.num("refraction", base.refraction, 0f, 4f),
+                keys.num("foam", base.foam, 0f, 1f),
+                keys.num("caustics", base.caustics, 0f, 4f),
+                keys.num("caustic_scale", base.causticScale, 0.1f, 4f),
+                keys.num("caustic_fade", base.causticFade, 1f, 15f),
+                keys.color("fog_color", base.fogColor),
+                keys.num("fog_mix", base.fogMix, 0f, 1f),
+                keys.num("fog_distance", base.fogDistance, 0.1f, 4f),
+                keys.color("shallow_color", base.shallowColor),
+                keys.num("shallow_mix", base.shallowMix, 0f, 1f),
+                keys.num("sky_blend", base.skyBlend, 0f, 1f),
+                keys.num("caustic_sharpness", base.causticSharpness, 0.25f, 4f),
+                keys.color("caustic_tint", base.causticTint),
+                keys.num("scattering", base.scattering, 0f, 2f),
+                keys.color("deep_color", base.deepColor),
+                keys.num("cel_bands", base.celBands, 0f, 1f),
+                keys.num("dither", base.dither, 0f, 1f),
+                keys.num("highlight_steps", base.highlightSteps, 0f, 8f),
+                keys.num("ink", base.ink, 0f, 1f),
+                keys.num("color_split", base.colorSplit, 0f, 2f),
+                keys.num("swell_slope", base.swellSlope, 0.5f, 4f),
+                keys.num("swell_peak", base.swellPeak, 0f, 3f),
+                keys.num("swell_length", base.swellLength, 0.5f, 3f),
+                keys.num("whitecaps", base.whitecaps, 0f, 2f),
+                keys.color("crest_color", base.crestColor),
+                keys.num("crest_mix", base.crestMix, 0f, 1f),
+                keys.num("crest", base.crest, 0f, 3f),
+                keys.causticStyle("caustic_style", base.causticStyle));
+        keys.finish();
+        return style;
     }
 
     /** The CUSTOM style, from the {@code [custom]} TOML section. */
@@ -136,42 +161,65 @@ public record WaterStyle(float[] waterColor, float biomeTint, float opacity, flo
                 FALLBACK.shallowColor, FALLBACK.shallowMix, FALLBACK.skyBlend, FALLBACK.causticSharpness,
                 FALLBACK.causticTint, FALLBACK.scattering, FALLBACK.deepColor, FALLBACK.celBands, FALLBACK.dither,
                 FALLBACK.highlightSteps, FALLBACK.ink, FALLBACK.colorSplit, FALLBACK.swellSlope, FALLBACK.swellPeak,
-                FALLBACK.swellLength, FALLBACK.whitecaps, FALLBACK.crestColor, FALLBACK.crestMix, FALLBACK.crest);
+                FALLBACK.swellLength, FALLBACK.whitecaps, FALLBACK.crestColor, FALLBACK.crestMix, FALLBACK.crest,
+                FALLBACK.causticStyle);
     }
 
     private static float[] rgb(int hex) {
         return com.solarbiscuit.atmosphera.lib.util.Colors.toFloats(hex);
     }
 
-    // 0.5.1: the readers are AtmospheraLib's (0.11.0); colours also take "#RGB" and "0xRRGGBB" now.
-    private static float num(JsonObject json, String key, float fallback, float min, float max) {
-        return com.solarbiscuit.atmosphera.lib.util.JsonPresets.f(json, key, fallback, min, max);
-    }
+    /** Reads one style file and remembers which keys it asked for and which held something it could not use. */
+    private static final class Keys {
+        private final JsonObject json;
+        private final List<String> ignored;
+        private final Set<String> known = new HashSet<>();
 
-    private static float[] color(JsonObject json, String key, float[] fallback) {
-        return com.solarbiscuit.atmosphera.lib.util.JsonPresets.color(json, key, fallback);
-    }
+        Keys(JsonObject json, List<String> ignored) {
+            this.json = json;
+            this.ignored = ignored;
+        }
 
-    /** {@code [r, g, b]}. */
-    private static float[] vec3(JsonObject json, String key, float[] fallback) {
-        JsonElement e = json.get(key);
-        if (e == null || !e.isJsonArray() || e.getAsJsonArray().size() != 3) {
-            return fallback;
+        // 0.5.1: the readers are AtmospheraLib's (0.11.0); colours also take "#RGB" and "0xRRGGBB" now.
+        float num(String key, float fallback, float min, float max) {
+            check(key, Float.isFinite(JsonPresets.f(json, key, Float.NaN)));
+            return JsonPresets.f(json, key, fallback, min, max);
         }
-        JsonArray a = e.getAsJsonArray();
-        float[] out = new float[3];
-        for (int i = 0; i < 3; i++) {
-            if (!a.get(i).isJsonPrimitive() || !a.get(i).getAsJsonPrimitive().isNumber()) {
-                return fallback;
-            }
-            // 0.5.2: a non-finite number (the lenient parser takes NaN and Infinity) keeps the fallback; Math.max
-            // and Math.min pass NaN through.
-            float v = a.get(i).getAsFloat();
-            if (!Float.isFinite(v)) {
-                return fallback;
-            }
-            out[i] = Math.max(0f, Math.min(4f, v));
+
+        float[] color(String key, float[] fallback) {
+            float[] read = JsonPresets.color(json, key, null);
+            check(key, read != null);
+            return read != null ? read : fallback;
         }
-        return out;
+
+        /** {@code [r, g, b]}, each 0 to 4. */
+        float[] vec3(String key, float[] fallback) {
+            float[] read = new float[3];
+            boolean usable = AtmosJson.floats(json, key, 0f, 4f, read);
+            check(key, usable);
+            return usable ? read : fallback;
+        }
+
+        CausticStyle causticStyle(String key, CausticStyle fallback) {
+            CausticStyle read = json.get(key) instanceof JsonPrimitive p && p.isString() ? CausticStyle.byKey(p.getAsString()) : null;
+            check(key, read != null);
+            return read != null ? read : fallback;
+        }
+
+        private void check(String key, boolean usable) {
+            known.add(key);
+            if (!usable && json.has(key)) {
+                ignored.add(key);
+            }
+        }
+
+        /** Names the keys no reader asked for; those that start with an underscore are comments. */
+        void finish() {
+            for (String key : json.keySet()) {
+                if (!known.contains(key) && !key.startsWith("_")) {
+                    ignored.add(key);
+                }
+            }
+        }
     }
 }

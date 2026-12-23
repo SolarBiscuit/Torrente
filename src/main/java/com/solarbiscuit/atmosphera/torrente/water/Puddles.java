@@ -104,7 +104,8 @@ public final class Puddles {
     static void update() {
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
-        if (feature == null || !feature.isActive() || level == null) {
+        // 0.10.0 (TOR-020): at 0% nothing is drawn, so nothing is worked out.
+        if (feature == null || !feature.isActive() || level == null || TorrenteConfig.puddleAmount.get() <= 0.0) {
             coverage = 0f;
             rainNow = 0f;
             started = false;
@@ -112,6 +113,9 @@ public final class Puddles {
             return;
         }
         float dt = CLOCK.step();
+        if (mc.isPaused()) {
+            dt = 0f; // 0.10.0 (TOR-011): real time runs on in the pause menu; puddles dried there while the rain stood still
+        }
         float partial = mc.getFrameTime();
         Vec3 camera = mc.gameRenderer.getMainCamera().getPosition();
         POS.set(Mth.floor(camera.x), Mth.floor(camera.y), Mth.floor(camera.z));
@@ -123,7 +127,7 @@ public final class Puddles {
             Weather.current(level, partial, WEATHER);
             target = Weather.intensityAt(level, camera.x, camera.z, partial, WEATHER.intensity);
         }
-        rainNow = rains ? rain : 0f;
+        rainNow = rains ? WaterFeatures.ringStrength(rain, WEATHER) : 0f; // 0.10.0: as the rings on the water
         if (!started) {
             // A world joined (or Torrente switched on) in rain starts with its puddles.
             coverage = target;

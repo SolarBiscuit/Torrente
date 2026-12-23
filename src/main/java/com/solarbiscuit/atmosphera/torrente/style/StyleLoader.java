@@ -6,6 +6,8 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.SimplePreparableReloadListener;
 import net.minecraft.util.profiling.ProfilerFiller;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -16,11 +18,24 @@ import java.util.Map;
 public final class StyleLoader extends SimplePreparableReloadListener<Map<TorrenteConfig.Style, WaterStyle>> {
     @Override
     protected Map<TorrenteConfig.Style, WaterStyle> prepare(ResourceManager manager, ProfilerFiller profiler) {
+        // 0.10.0: the loader asks about each style right before it reads that style's file: the name for the warning.
+        TorrenteConfig.Style[] reading = new TorrenteConfig.Style[1];
         // 0.5.1: AtmospheraLib's preset loader (0.11.0).
         return com.solarbiscuit.atmosphera.lib.util.JsonPresets.load(manager, Torrente.MOD_ID, "styles",
                 TorrenteConfig.Style.class,
-                style -> style != TorrenteConfig.Style.CUSTOM && style != TorrenteConfig.Style.VANILLA,
-                json -> WaterStyle.fromJson(json, WaterStyle.FALLBACK), Torrente.LOGGER, "Water style");
+                style -> {
+                    reading[0] = style;
+                    return style != TorrenteConfig.Style.CUSTOM && style != TorrenteConfig.Style.VANILLA;
+                },
+                json -> {
+                    List<String> ignored = new ArrayList<>();
+                    WaterStyle style = WaterStyle.fromJson(json, WaterStyle.FALLBACK, ignored);
+                    if (!ignored.isEmpty()) {
+                        Torrente.LOGGER.warn("Water style {}: ignored {} (unknown key, or a value of the wrong kind).",
+                                reading[0], ignored);
+                    }
+                    return style;
+                }, Torrente.LOGGER, "Water style");
     }
 
     @Override

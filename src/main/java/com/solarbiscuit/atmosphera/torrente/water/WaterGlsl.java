@@ -76,7 +76,7 @@ final class WaterGlsl {
      * <p>
      * Every rate on {@code atmos_Time.y} (which wraps at 3600 s) is a whole number of cycles per hour (0.1.10), so
      * nothing jumps at the wrap: swell 745 / 974 / 1490 (was 1.3 / 1.7 / 2.6 rad/s), foam 974 / 745, ripples from
-     * {@link #rippleTables()}, caustic cells rounded per cell. Speeds changed by under 0.05%.
+     * {@link #rippleTables()}. Speeds changed by under 0.05%.
      */
     private static final String SWELL = """
             #ifndef TORRENTE_SWELL_DECL
@@ -100,10 +100,10 @@ final class WaterGlsl {
                 // 0.8.0 (Nauticus): peaked crests, 2 w^p - 1 with w = (sin + 1) / 2 (p = 1 is the plain sine), and a
                 // steeper tilt of the surface (torrente_Storm.x) without more height.
                 if (torrente_Storm.y > 0.0) {
-                    float torrenteP = 1.0 + torrente_Storm.y;
+                    float torrentePow = 1.0 + torrente_Storm.y;
                     vec3 torrenteW = max(torrenteS * 0.5 + 0.5, vec3(0.0));
-                    torrenteC *= torrenteP * pow(torrenteW, vec3(torrenteP - 1.0));
-                    torrenteS = 2.0 * pow(torrenteW, vec3(torrenteP)) - 1.0;
+                    torrenteC *= torrentePow * pow(torrenteW, vec3(torrentePow - 1.0));
+                    torrenteS = 2.0 * pow(torrenteW, vec3(torrentePow)) - 1.0;
                 }
                 vec2 torrenteG = (torrenteD1 * torrenteC.x + torrenteD2 * torrenteC.y + torrenteD3 * torrenteC.z)
                         * torrente_Storm.x;
@@ -131,53 +131,22 @@ final class WaterGlsl {
             // Rain rings (0.2.0): atmos_rainRings and the cell hash atmos_hash22 come from AtmospheraLib (0.11.0).
             """;
 
-    /** 0.6.0: the caustics' Voronoi cells, for the opaque passes only (they were compiled into the water too). */
+    /**
+     * The caustics, for the opaque passes only. 0.10.0: always read from the caustic map ({@link CausticMap}); the cells
+     * worked out per pixel, which stood in for a missing map, are gone (a loop over nine cells compiled into all terrain).
+     */
     private static final String CAUSTIC_HELPERS = """
-            // Distance to the nearest edge between animated Voronoi cells (0 on an edge).
-            // torrenteRate: time scale of the layer (1.4, 1.68); each cell's rate is rounded to whole cycles per hour.
-            float torrente_cells(vec2 torrenteP, float torrenteRate) {
-                vec2 torrenteI = floor(torrenteP);
-                vec2 torrenteF = fract(torrenteP);
-                float torrenteD1 = 8.0;
-                float torrenteD2 = 8.0;
-                for (int y = -1; y <= 1; y++) {
-                    for (int x = -1; x <= 1; x++) {
-                        vec2 torrenteG = vec2(x, y);
-                        vec2 torrenteH = atmos_hash22(torrenteI + torrenteG);
-                        vec2 torrenteW = floor(torrenteRate * (0.6 + 0.5 * torrenteH) * 572.957795 + 0.5) * ATMOS_HOUR_CYCLE;
-                        vec2 torrenteO = 0.5 + 0.38 * sin(atmos_Time.y * torrenteW + 6.2831853 * torrenteH);
-                        vec2 torrenteR = torrenteG + torrenteO - torrenteF;
-                        float torrenteD = dot(torrenteR, torrenteR);
-                        if (torrenteD < torrenteD1) {
-                            torrenteD2 = torrenteD1;
-                            torrenteD1 = torrenteD;
-                        } else if (torrenteD < torrenteD2) {
-                            torrenteD2 = torrenteD;
-                        }
-                    }
-                }
-                return sqrt(torrenteD2) - sqrt(torrenteD1);
-            }
-            // Caustic brightness at a surface point (one layer on LOW, two on HIGH).
-            float torrente_causticAt(vec2 torrenteP) {
-                // 0.7.0 (T-16): read from the caustic map (CausticMap: both layers drawn once a frame, the edges already
-                // shaped) while it holds this frame's pattern; the cells per pixel below otherwise.
-                if (torrente_CausticMap.x > 0.5) {
-                    float torrenteM = texture(torrente_CausticTex, torrenteP * torrente_CausticMap.y).r;
-                    if (torrente_Caustics.w > 1.5) {
-                        torrenteM = 0.65 * torrenteM + 0.35 * texture(torrente_CausticTex,
-                                (torrenteP * 1.37 + vec2(3.1, 1.7)) * torrente_CausticMap.y).g;
-                    }
-                    return torrenteM;
-                }
-                // 0.5.0: sharper edges for styles that ask for them (torrente_CausticTint.a; 1 = as before).
-                float torrenteEdge = 1.0 / max(torrente_CausticTint.a, 0.25);
-                float torrenteC = 1.0 - smoothstep(0.0, 0.16 * torrenteEdge, torrente_cells(torrenteP, 1.4));
+            // Caustic brightness at a surface point (one layer on LOW, two on HIGH). torrenteLevel: the first layer's
+            // mipmap level. torrente_CausticMap.zw: how the caustic style mixes its layers.
+            float torrente_causticAt(vec2 torrenteP, float torrenteLevel) {
+                float torrenteM = textureLod(torrente_CausticTex, torrenteP * torrente_CausticMap.y, torrenteLevel).r;
                 if (torrente_Caustics.w > 1.5) {
-                    float torrenteC2 = 1.0 - smoothstep(0.0, 0.2 * torrenteEdge, torrente_cells(torrenteP * 1.37 + vec2(3.1, 1.7), 1.68));
-                    torrenteC = 0.65 * torrenteC + 0.35 * torrenteC2;
+                    float torrenteM2 = textureLod(torrente_CausticTex,
+                            (torrenteP * 1.37 + vec2(3.1, 1.7)) * torrente_CausticMap.y, torrenteLevel + 0.454).g;
+                    torrenteM = torrenteM * (1.0 - torrente_CausticMap.z - torrente_CausticMap.w)
+                            + torrenteM2 * torrente_CausticMap.z + min(torrenteM, torrenteM2) * torrente_CausticMap.w;
                 }
-                return torrenteC;
+                return torrenteM;
             }
             """;
 
@@ -189,6 +158,11 @@ final class WaterGlsl {
      * through (refraction on Xenon, hardware blending on Voxy). The maths is the 0.1.x surface shading, unchanged.
      */
     private static final String SHADE = """
+            // 0.10.0: the direction halfway to the light; safe where the two cancel out (it was a division by zero).
+            vec3 torrente_halfway(vec3 torrenteL, vec3 torrenteV) {
+                vec3 torrenteH = torrenteL - torrenteV;
+                return torrenteH * inversesqrt(max(dot(torrenteH, torrenteH), 1e-8));
+            }
             // Sun visibility (Lumis sun shadows on Xenon terrain; stays 1 on LODs and without Lumis). 0.6.0: asked for
             // once, and only where the sun's light on the water counts: it was walked for every water pixel.
             float torrente_sunVis = 1.0;
@@ -249,11 +223,12 @@ final class WaterGlsl {
                     vec2 torrenteG = vec2(0.0);
                     torrente_rippleSteps(torrenteP, torrenteG, 0, torrenteCoarse);
                     // 0.5.9: the fine octaves only serve the glint (inside its cone): skipped while the glint is off.
-                    if (torrenteOct > torrenteCoarse && torrente_Surface.y > 0.0) {
+                    // 0.10.0: and from below, where no glint is drawn.
+                    if (torrenteOct > torrenteCoarse && torrente_Surface.y > 0.0 && torrenteGeo.y > 0.5) {
                         vec2 torrenteS = torrenteSlope + torrenteG * torrenteNorm;
                         vec3 torrenteNc = normalize(vec3(-torrenteS.x, 1.0, -torrenteS.y)) * sign(torrenteGeo.y);
                         vec3 torrenteL = atmos_SunDir.y > -0.05 ? atmos_SunDir.xyz : -atmos_SunDir.xyz;
-                        vec3 torrenteH = normalize(torrenteL - torrenteV);
+                        vec3 torrenteH = torrente_halfway(torrenteL, torrenteV);
                         // Glint cone: the lobe (exponent 1200) is invisible beyond about 0.11 rad from H; the fine
                         // octaves tilt the normal by at most TORRENTE_RIP_FINE_TILT times the ripple scale (slope).
                         float torrenteCone = 0.11 + TORRENTE_RIP_FINE_TILT * torrenteNorm;
@@ -320,7 +295,7 @@ final class WaterGlsl {
             // 0.8.0 (Nauticus): smooth value noise, 0..1, on a lattice that repeats every 256 cells, so a drift of
             // whole tiles an hour keeps the hourly wrap of atmos_Time.y seamless. Integer hash, no sin().
             float torrente_hash(vec2 torrenteI) {
-                uvec2 torrenteU = uvec2(mod(torrenteI, 256.0));
+                uvec2 torrenteU = uvec2(ivec2(torrenteI)) & 255u; // 0.10.0: mod() may round up to 256, a seam in the noise
                 uint torrenteH = torrenteU.x * 0x9E3779B1u + torrenteU.y * 0x85EBCA77u;
                 torrenteH ^= torrenteH >> 15;
                 torrenteH *= 0x2C1B3C6Du;
@@ -450,8 +425,9 @@ final class WaterGlsl {
                     torrenteMirror *= min(torrenteF * 12.0, 1.0) * torrente_Lod.z * torrenteOpenSky * (1.0 - torrente_reflect.a)
                             * (1.0 - torrenteRain) * smoothstep(-0.02, 0.03, torrenteSunUp);
                     // 0.8.0 (Celestial): a hard-edged sun in the mirror, capped below full white (no gold, no sheen).
+                    // 0.10.0: 0.6 (was 0.85): with the ribbon round it, it still read as a white hole in the water.
                     if (torrente_Cel.z > 0.5) {
-                        torrenteMirror = step(0.3, torrenteMirror) * 0.85;
+                        torrenteMirror = step(0.3, torrenteMirror) * 0.6;
                         torrenteLimb = vec3(1.0);
                     }
                     if (torrenteMirror > 0.002) {
@@ -473,7 +449,7 @@ final class WaterGlsl {
                 // 0.5.8 (T-3): peak gain 2.0 (was 3.0); torrente_Surface.y also carries the water.sun_glint option (off by
                 // default since 0.5.9; 0.6.0: nothing is worked out while it is).
                 if (torrente_Surface.y > 0.0 && torrenteLi * torrenteOpenSky > 0.001) {
-                    vec3 torrenteH = normalize(torrenteL - torrenteV);
+                    vec3 torrenteH = torrente_halfway(torrenteL, torrenteV);
                     float torrenteAbove = max(atmos_CameraPos.y - torrenteWorld.y, 0.0);
                     float torrenteExp = exp2(mix(log2(1200.0), log2(24.0), smoothstep(4.0, 32.0, torrenteAbove)));
                     float torrenteSpec = pow(max(dot(torrenteN, torrenteH), 0.0), torrenteExp) * (2.0 * (torrenteExp + 8.0) / 1208.0)
@@ -487,18 +463,22 @@ final class WaterGlsl {
                 }
 
                 // 0.8.0 (Celestial): the stepped highlight, a ribbon of sun (moon at night) light on the waves in hard
-                // steps, capped at 0.8 of the sun's color so it never blows out. Drawn whatever the sun_glint option says:
-                // it is the style's look, not an extra sparkle.
+                // steps. Drawn whatever the sun_glint option says: it is the style's look, not an extra sparkle.
+                // 0.10.0: softer. It was a wide lobe (exponent 60) added at up to 0.8 onto water that is already bright, so
+                // by day it clipped to white ovals, round because the waves hardly bent it. Now it is narrower, bent more by
+                // the waves (it breaks into dashes), mixed towards the sun's color, which it cannot pass, and weaker the
+                // steeper the view: the ribbon belongs to the low sun.
                 if (torrente_Cel.z > 0.5 && torrenteLi * torrenteOpenSky > 0.001) {
-                    vec3 torrenteHr = normalize(torrenteL - torrenteV);
-                    float torrenteRib = pow(max(dot(torrenteN, torrenteHr), 0.0), 60.0);
+                    vec3 torrenteNr = normalize(vec3(torrenteN.x * 2.2, torrenteN.y, torrenteN.z * 2.2));
+                    float torrenteRib = pow(max(dot(torrenteNr, torrente_halfway(torrenteL, torrenteV)), 0.0), 160.0);
                     torrenteRib = floor(clamp(torrenteRib * 1.25, 0.0, 1.0) * torrente_Cel.z) / torrente_Cel.z;
-                    torrenteRib *= 0.8 * torrenteLi * torrenteOpenSky;
+                    torrenteRib *= 0.45 * (1.0 - 0.6 * smoothstep(0.3, 0.8, torrenteCos)) * torrenteLi * torrenteOpenSky;
                     if (torrenteRib > 0.001) {
                         torrenteRib *= torrente_sunlit();
-                        torrenteRgb += torrenteRib * torrenteSunCol;
+                        torrenteRgb = mix(torrenteRgb, torrenteSunCol, torrenteRib);
                         torrenteAlpha = max(torrenteAlpha, torrenteRib);
-                        torrentePremul += torrenteRib * torrenteSunCol;
+                        torrentePremul = mix(torrentePremul, torrenteSunCol, torrenteRib);
+                        torrenteKeep *= 1.0 - torrenteRib;
                     }
                 }
 
@@ -579,7 +559,9 @@ final class WaterGlsl {
                 }
 
                 // 0.8.0 (Celestial): a dark ink rim along the waterline and rings that run out from the shore through
-                // shallow water (1620 a world hour, so the hourly wrap holds).
+                // shallow water (1620 a world hour, so the hourly wrap holds). 0.10.0: the rim is a thin line of the
+                // style's own water color, gone with distance. It was near-black over 0.16 blocks, four times darker than
+                // the water beside it, and read as a hard shadow along every shore.
                 if (torrente_Deep.a > 0.0 && torrenteMeasured && torrenteFlat) {
                     float torrenteVd = torrenteThick * abs(torrenteV.y);
                     float torrenteRing = step(0.76, fract(torrenteVd * 1.15 - atmos_Time.y * 0.45))
@@ -590,8 +572,9 @@ final class WaterGlsl {
                     torrentePremul = mix(torrentePremul, torrenteRingCol, torrenteRing);
                     torrenteAlpha = max(torrenteAlpha, torrenteRing);
                     torrenteKeep *= 1.0 - torrenteRing;
-                    float torrenteInk = (1.0 - smoothstep(0.1, 0.16, torrenteVd)) * torrente_Deep.a;
-                    vec3 torrenteInkCol = torrente_Deep.rgb * 0.25 * torrenteLight;
+                    float torrenteInk = (1.0 - smoothstep(0.03, 0.07, torrenteVd)) * torrente_Deep.a
+                            * (1.0 - smoothstep(24.0, 64.0, 1.0 / max(gl_FragCoord.w, 1e-4)));
+                    vec3 torrenteInkCol = torrente_Color.rgb * 0.55 * torrenteLight;
                     torrenteRgb = mix(torrenteRgb, torrenteInkCol, torrenteInk);
                     torrentePremul = mix(torrentePremul, torrenteInkCol, torrenteInk);
                     torrenteAlpha = max(torrenteAlpha, torrenteInk);
@@ -650,7 +633,7 @@ final class WaterGlsl {
             float torrente_puddleCover = 0.0;
             // Value noise 0..1 on a lattice that repeats every 256 cells (integer hash, no sin()).
             float torrente_puddleHash(vec2 torrenteI) {
-                uvec2 torrenteU = uvec2(mod(torrenteI, 256.0));
+                uvec2 torrenteU = uvec2(ivec2(torrenteI)) & 255u;
                 uint torrenteH = torrenteU.x * 0x9E3779B1u + torrenteU.y * 0x85EBCA77u;
                 torrenteH ^= torrenteH >> 15;
                 torrenteH *= 0x2C1B3C6Du;
@@ -705,7 +688,7 @@ final class WaterGlsl {
                             float torrenteNoise = 0.65 * torrente_puddleNoise(torrenteWorld.xz * 0.35)
                                     + 0.35 * torrente_puddleNoise(torrenteWorld.xz * 1.1 + vec2(37.0, 11.0));
                             // 0.9.1: about a third of the open ground at full rain (0.55 covered well over half).
-                            float torrenteLevel = 1.0 - 0.45 * min(torrente_Puddle.x, 1.6);
+                            float torrenteLevel = 1.0 - 0.45 * min(torrente_Puddle.x, 2.0); // 0.10.0: the option's whole range (was 1.6)
                             float torrenteFilm = smoothstep(torrenteLevel, torrenteLevel + 0.04, torrenteNoise) * torrenteHere;
                             float torrenteDamp = smoothstep(torrenteLevel - 0.08, torrenteLevel, torrenteNoise) * torrenteHere;
                             torrente_puddleCover = torrenteFilm;
@@ -820,6 +803,10 @@ final class WaterGlsl {
     /** Caustics: fragment stage, solid and cutout passes, on blocks with the submerged bit. */
     static String caustics(String submerged) {
         return """
+                    // 0.10.0: the pixel's size on the surface, for the map's mipmap level. Taken outside the branch, where
+                    // derivatives are defined; the same two the lib takes for atmos_FaceNormal.
+                    vec3 torrenteCausticDx = dFdx(v_AtmosRelPos);
+                    vec3 torrenteCausticDy = dFdy(v_AtmosRelPos);
                     if (%s(v_AtmosMaterialBits) != 0u) {
                         float torrenteDepth = -1.0;
                         // Face normal towards the eye, shared with the other features (the lib computes it once at the
@@ -830,7 +817,7 @@ final class WaterGlsl {
                         vec3 torrenteLs = atmos_SunDir.y > -0.05 ? atmos_SunDir.xyz : -atmos_SunDir.xyz;
                         vec2 torrenteLh = torrenteLs.xz * (1.0 / 1.33);
                         vec3 torrenteLw = vec3(torrenteLh.x, sqrt(max(1.0 - dot(torrenteLh, torrenteLh), 0.0)), torrenteLh.y);
-                        float torrenteK = atmos_SunDir.w * (1.0 - 0.7 * atmos_Time.w) * torrente_Caustics.x
+                        float torrenteK = torrente_CausticMap.x * atmos_SunDir.w * (1.0 - 0.7 * atmos_Time.w) * torrente_Caustics.x
                                 * clamp(dot(torrenteFace, torrenteLw) * 1.25, 0.0, 1.0);
                         // 0.6.0: the column field is read only where the face is lit at all (every factor below is at most 1,
                         // and nothing under 0.003 is drawn).
@@ -871,13 +858,16 @@ final class WaterGlsl {
                             vec3 torrenteW = atmos_worldPos(v_AtmosRelPos);
                             vec2 torrenteSurf = torrenteW.xz + torrenteLw.xz * (torrenteDepth / max(torrenteLw.y, 0.5));
                             vec2 torrenteP = torrenteSurf * torrente_Caustics.y;
-                            vec3 torrenteC3 = vec3(torrente_causticAt(torrenteP));
+                            // log2 of the map's texels in a pixel (16 a cell), between its long and its short side.
+                            float torrenteLevel = max(0.25 * log2(max(dot(torrenteCausticDx, torrenteCausticDx)
+                                    * dot(torrenteCausticDy, torrenteCausticDy), 1e-24)) + log2(16.0 * torrente_Caustics.y), 0.0);
+                            vec3 torrenteC3 = vec3(torrente_causticAt(torrenteP, torrenteLevel));
                             if (torrente_Light.z > 0.5) {
                                 // Dispersion (HIGH, optional): red and blue focus a little apart, more with depth.
                                 vec2 torrenteSpread = torrenteLw.xz * (0.012 * torrenteDepth) * torrente_Caustics.y
                                         + vec2(0.004 * torrenteDepth);
-                                torrenteC3.r = torrente_causticAt(torrenteP + torrenteSpread);
-                                torrenteC3.b = torrente_causticAt(torrenteP - torrenteSpread);
+                                torrenteC3.r = torrente_causticAt(torrenteP + torrenteSpread, torrenteLevel);
+                                torrenteC3.b = torrente_causticAt(torrenteP - torrenteSpread, torrenteLevel);
                             }
                             diffuseColor.rgb *= 1.0 + torrenteC3 * torrenteC3 * torrenteK * vec3(1.5, 1.65, 1.7) * torrente_CausticTint.rgb;
                         }
@@ -896,8 +886,7 @@ final class WaterGlsl {
                         vec3 torrenteRel = v_AtmosRelPos;
                         float torrenteDist = max(length(torrenteRel), 1e-3);
                         vec3 torrenteV = torrenteRel / torrenteDist;
-                        vec3 torrenteGeo = normalize(cross(dFdx(torrenteRel), dFdy(torrenteRel)));
-                        if (dot(torrenteGeo, torrenteV) > 0.0) torrenteGeo = -torrenteGeo;
+                        vec3 torrenteGeo = atmos_FaceNormal; // 0.10.0: the lib's, turned to the eye and safe on edge-on faces
                         vec3 torrenteWorld = atmos_worldPos(torrenteRel);
                     #ifdef ATMOS_COLUMN_FIELD
                         // 0.2.2: rain reaches the surface when nothing stands above it (the rain top of a water
@@ -990,13 +979,18 @@ final class WaterGlsl {
                                 }
                                 torrenteBehind = textureLod(atmos_SceneColor, torrenteUvR, 0.0).rgb;
                                 // 0.8.0 (Celestial, water.color_split): red bends less and blue more, as with three
-                                // indices of refraction; two more reads, only while it is on.
+                                // indices of refraction; four more reads, only while it is on.
                                 if (torrente_Cel.w > 0.0) {
                                     vec2 torrenteSplit = torrenteBend * (3.0 * torrente_Cel.w);
-                                    torrenteBehind.r = textureLod(atmos_SceneColor,
-                                            clamp(torrenteUvR - torrenteSplit, vec2(0.0), vec2(1.0)), 0.0).r;
-                                    torrenteBehind.b = textureLod(atmos_SceneColor,
-                                            clamp(torrenteUvR + torrenteSplit, vec2(0.0), vec2(1.0)), 0.0).b;
+                                    // 0.10.0: only from what lies behind the water; a thing in front of it bled into it.
+                                    vec2 torrenteUvRed = clamp(torrenteUvR - torrenteSplit, vec2(0.0), vec2(1.0));
+                                    vec2 torrenteUvBlue = clamp(torrenteUvR + torrenteSplit, vec2(0.0), vec2(1.0));
+                                    if (atmos_linearDepth(textureLod(atmos_SceneDepth, torrenteUvRed, 0.0).r) >= torrenteZ) {
+                                        torrenteBehind.r = textureLod(atmos_SceneColor, torrenteUvRed, 0.0).r;
+                                    }
+                                    if (atmos_linearDepth(textureLod(atmos_SceneDepth, torrenteUvBlue, 0.0).r) >= torrenteZ) {
+                                        torrenteBehind.b = textureLod(atmos_SceneColor, torrenteUvBlue, 0.0).b;
+                                    }
                                 }
                                 torrenteComposite = true;
                             }

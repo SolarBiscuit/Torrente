@@ -17,6 +17,7 @@
   "caustics": 0.5,
   "caustic_scale": 1.2,
   "caustic_fade": 6,
+  "caustic_style": "naturale",
   "caustic_sharpness": 1.0,
   "caustic_tint": "#CFEFE0",
   "fog_color": "#0E2C33",

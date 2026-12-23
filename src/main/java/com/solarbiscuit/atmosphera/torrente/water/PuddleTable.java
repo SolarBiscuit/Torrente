@@ -3,7 +3,8 @@ package com.solarbiscuit.atmosphera.torrente.water;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+import com.solarbiscuit.atmosphera.lib.util.AtmosJson;
 import com.solarbiscuit.atmosphera.torrente.Torrente;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -20,7 +21,7 @@ import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
-import java.io.Reader;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -71,19 +72,13 @@ public final class PuddleTable extends SimplePreparableReloadListener<PuddleTabl
             List<String> fileSurfaces = new ArrayList<>();
             List<String> fileNever = new ArrayList<>();
             for (Resource resource : file.getValue()) {
-                try (Reader reader = resource.openAsReader()) {
-                    JsonElement root = JsonParser.parseReader(reader);
-                    if (!root.isJsonObject()) {
-                        continue;
+                try {
+                    int ignored = merge(AtmosJson.read(resource), fileSurfaces, fileNever);
+                    if (ignored > 0) {
+                        Torrente.LOGGER.warn("Puddles: ignored {} value(s) of the wrong kind in {} from {}", ignored,
+                                file.getKey(), resource.sourcePackId());
                     }
-                    JsonObject json = root.getAsJsonObject();
-                    if (json.has("replace") && json.get("replace").getAsBoolean()) {
-                        fileSurfaces.clear();
-                        fileNever.clear();
-                    }
-                    read(json, "surfaces", fileSurfaces);
-                    read(json, "never", fileNever);
-                } catch (Exception e) {
+                } catch (IOException | RuntimeException e) { // a broken file of one pack: the others still count
                     Torrente.LOGGER.warn("Puddles: could not read {} from {}: {}", file.getKey(), resource.sourcePackId(),
                             e.toString());
                 }
@@ -95,17 +90,38 @@ public final class PuddleTable extends SimplePreparableReloadListener<PuddleTabl
         return new Lists(List.copyOf(surfaces), List.copyOf(never), files);
     }
 
-    private static void read(JsonObject json, String key, List<String> out) {
-        JsonElement e = json.get(key);
-        if (e == null || !e.isJsonArray()) {
-            return;
+    /**
+     * Adds one file's entries to the lists of the copies below it ({@code "replace": true} empties them first). Returns how
+     * many values were of the wrong kind and left out (0.10.0: only {@code true} replaces, and entries are strings).
+     */
+    static int merge(JsonObject json, List<String> surfaces, List<String> never) {
+        int ignored = 0;
+        JsonElement replace = json.get("replace");
+        if (replace instanceof JsonPrimitive p && p.isBoolean()) {
+            if (p.getAsBoolean()) {
+                surfaces.clear();
+                never.clear();
+            }
+        } else if (replace != null) {
+            ignored++;
         }
-        JsonArray a = e.getAsJsonArray();
+        return ignored + read(json, "surfaces", surfaces) + read(json, "never", never);
+    }
+
+    private static int read(JsonObject json, String key, List<String> out) {
+        JsonElement e = json.get(key);
+        if (!(e instanceof JsonArray a)) {
+            return e == null ? 0 : 1;
+        }
+        int ignored = 0;
         for (JsonElement entry : a) {
-            if (entry.isJsonPrimitive()) {
-                out.add(entry.getAsString().trim());
+            if (entry instanceof JsonPrimitive p && p.isString()) {
+                out.add(p.getAsString().trim());
+            } else {
+                ignored++;
             }
         }
+        return ignored;
     }
 
     @Override

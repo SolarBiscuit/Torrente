@@ -55,13 +55,15 @@ public final class Mirror {
      * they failed to compile and the reflections were silently off. Image load/store with a binding is GLSL 4.20+.
      */
     static final String FULLSCREEN_VERTEX_430 = GlslPrograms.FULLSCREEN_VERTEX.replace("#version 330 core", "#version 430 core");
-    /** 0.5.1: the shared post-program holders (lib 0.11.0). {@link #failed}: the targets. */
+    /** 0.5.1: the shared post-program holders (lib 0.11.0). {@link #failedWidth}: the targets. */
     private static final PostProgram SCATTER_PROGRAM = new PostProgram(Torrente.LOGGER, "Torrente mirror scatter",
             "Torrente reflections", () -> FULLSCREEN_VERTEX_430, () -> Mirror.SCATTER,
             "u_Depth", "u_InvViewProj", "u_ViewProj", "u_Plane", "u_LodDepth", "u_Lod");
     private static final PostProgram RESOLVE_PROGRAM = new PostProgram(Torrente.LOGGER, "Torrente mirror resolve",
             "Torrente reflections", () -> FULLSCREEN_VERTEX_430, () -> Mirror.RESOLVE, "u_Scene", "u_Size");
-    private static boolean failed;
+    /** The target size a framebuffer was incomplete at (0.10.0: tried again at another size; it stayed off for good). */
+    private static int failedWidth;
+    private static int failedHeight;
     private static int keys;
     private static int keyFbo;
     private static int colour;
@@ -70,6 +72,9 @@ public final class Mirror {
     private static int height;
     /** True when this frame's water may read the result (the pass ran last frame or this one). */
     private static long drawnFrame = -1;
+    /** 0.10.0 (TOR-017): when the reflection was last drawn, and how long its targets then stay. */
+    private static long drawnAt;
+    private static final long IDLE_NS = 10_000_000_000L;
     /** 0.6.0 (T-10): the camera and view the reflection was last drawn with, for LOD water, which is drawn before it. */
     private static final org.joml.Matrix4f DRAWN_VIEW = new org.joml.Matrix4f();
     private static Vec3 drawnCamera = Vec3.ZERO;
@@ -147,6 +152,7 @@ public final class Mirror {
                 .uses(AtmosFeature.Uses.TERRAIN_SHADER, AtmosFeature.Uses.SCENE_DEPTH, AtmosFeature.Uses.SCENE_COLOR,
                         AtmosFeature.Uses.WORLD_PASS)
                 .requiresGl(4, 3)
+                .respectOverlapWhen(TorrenteConfig.shading.respectOverlapSupplier()) // 0.10.0: as the water it belongs to
                 .enabledWhen(() -> TorrenteConfig.shading.enabled().get() && WaterFeatures.notVanilla() && TorrenteConfig.mirror.get()
                         && TorrenteConfig.quality.get() != TorrenteConfig.Quality.LOW)
                 .register();
@@ -197,7 +203,7 @@ public final class Mirror {
 
     /** 0.7.0 (T-16): the reflection would be drawn this frame for LOD water to read (render thread). */
     private static boolean servesLods() {
-        if (Float.isNaN(shownPlane) || strength <= 0f || !onLods()
+        if (Float.isNaN(shownPlane) || strength <= 0f || !onLods() || Minecraft.useShaderTransparency()
                 || com.solarbiscuit.atmosphera.lib.client.CameraFluid.get() == FogType.WATER) {
             return false;
         }
@@ -219,7 +225,8 @@ public final class Mirror {
         out[0] = out[1] = out[2] = out[3] = 0f;
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
-        if (level == null || feature == null || !feature.isActive()) {
+        // 0.10.0 (TOR-003): Fabulous too: nothing is reflected there, but the column field was kept and a plane chosen.
+        if (level == null || feature == null || !feature.isActive() || Minecraft.useShaderTransparency()) {
             plane = shownPlane = Float.NaN;
             strength = 0f;
             FADE_CLOCK.reset();
@@ -394,7 +401,7 @@ public final class Mirror {
     private static void render(PostPasses.Context ctx) {
         Minecraft mc = Minecraft.getInstance();
         // 0.8.1 (T-14): drawn at the shown plane, which stays while the reflection fades out.
-        if (failed || SCATTER_PROGRAM.failed() || RESOLVE_PROGRAM.failed() || Float.isNaN(shownPlane) || strength <= 0f
+        if (SCATTER_PROGRAM.failed() || RESOLVE_PROGRAM.failed() || Float.isNaN(shownPlane) || strength <= 0f
                 || Minecraft.useShaderTransparency() // 0.6.0: Fabulous draws the water into a target of its own
                 || com.solarbiscuit.atmosphera.lib.client.CameraFluid.get() == FogType.WATER) {
             return;
@@ -467,7 +474,7 @@ public final class Mirror {
             org.lwjgl.opengl.GL20C.glUniform4f(SCATTER_PROGRAM.u(5),
                     com.solarbiscuit.atmosphera.lib.compat.dh.DhBridge.nearPlane(),
                     com.solarbiscuit.atmosphera.lib.compat.dh.DhBridge.farPlane(), lodDepth != 0 ? 1f : 0f,
-                    lodDepth == 0 && lodFar > vanillaFar ? (float) Math.sqrt(lodFar * (double) vanillaFar) : 0f);
+                    lodDepth == 0 && vanillaFar > 0f && lodFar > vanillaFar ? (float) Math.sqrt(lodFar * (double) vanillaFar) : 0f);
             GlslPrograms.drawFullscreen();
             GL11C.glColorMask(true, true, true, true);
             GpuTimers.end("torrente_mirror_scatter");
@@ -486,6 +493,7 @@ public final class Mirror {
             GlslPrograms.drawFullscreen();
             GpuTimers.end("torrente_mirror_resolve");
             drawnFrame = com.solarbiscuit.atmosphera.lib.client.AtmosClient.frame();
+            drawnAt = System.nanoTime();
             DRAWN_VIEW.set(ctx.viewProjection());
             drawnCamera = camera;
             drawnPlane = planeRel;
@@ -542,6 +550,9 @@ public final class Mirror {
         if (keys != 0 && w == width && h == height) {
             return true;
         }
+        if (w == failedWidth && h == failedHeight) {
+            return false;
+        }
         releaseTargets();
         width = w;
         height = h;
@@ -552,16 +563,14 @@ public final class Mirror {
         keyFbo = Textures.framebuffer("Torrente mirror keys", keys);
         colourFbo = Textures.framebuffer("Torrente mirror", colour);
         if (keyFbo == 0 || colourFbo == 0) {
-            Torrente.LOGGER.error("[Atmosphera] Torrente reflections are off: a framebuffer is incomplete");
-            failed = true;
+            Torrente.LOGGER.error("[Atmosphera] Torrente reflections are off at {}x{}: a framebuffer is incomplete", w, h);
+            failedWidth = w;
+            failedHeight = h;
             releaseTargets();
             return false;
         }
         return true;
     }
-
-
-
 
     private static void releaseTargets() {
         for (int fbo : new int[] {keyFbo, colourFbo}) {
@@ -581,11 +590,14 @@ public final class Mirror {
     /**
      * 0.5.2: render tick. Frees the two screen-size targets (8 bytes a pixel: about 66 MB at 4K on HIGH) while the
      * reflections are off (option, VANILLA style, shading off) or no world is shown; they were kept until
-     * a shader reload.
+     * a shader reload. 0.10.0 (TOR-017): also after ten seconds without a reflection drawn (away from water, under water,
+     * Fabulous); coming back to water makes them again.
      */
     static void update() {
-        if (keys != 0 && (feature == null || !feature.isActive() || Minecraft.getInstance().level == null)) {
+        if (keys != 0 && (feature == null || !feature.isActive() || Minecraft.getInstance().level == null
+                || System.nanoTime() - drawnAt > IDLE_NS)) {
             releaseTargets();
+            drawnFrame = -1;
         }
     }
 
@@ -612,7 +624,7 @@ public final class Mirror {
     public static void release() {
         releasePrograms();
         releaseTargets();
-        failed = false;
+        failedWidth = failedHeight = 0;
         drawnFrame = -1;
     }
 
@@ -629,7 +641,7 @@ public final class Mirror {
 
             vec3 mir_point(vec2 uv, float depth) {
                 vec4 rel = u_InvViewProj * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-                return rel.xyz / rel.w;
+                return rel.xyz / max(rel.w, 1e-12); // w is 1 / the distance along the view: above 0 on the screen
             }
 
             // Whether the surface at p is level: its neighbour above or below on the screen (the nearer one, so an edge
@@ -667,7 +679,7 @@ public final class Mirror {
                     vec4 ndc = vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
                     float w = dot(vec4(u_InvViewProj[0].w, u_InvViewProj[1].w, u_InvViewProj[2].w, u_InvViewProj[3].w), ndc);
                     float y = dot(vec4(u_InvViewProj[0].y, u_InvViewProj[1].y, u_InvViewProj[2].y, u_InvViewProj[3].y), ndc);
-                    if (y / w < u_Plane.x + 0.05) {
+                    if (!(w > 0.0) || y / w < u_Plane.x + 0.05) {
                         return;
                     }
                     p = vec3(dot(vec4(u_InvViewProj[0].x, u_InvViewProj[1].x, u_InvViewProj[2].x, u_InvViewProj[3].x), ndc), y,
@@ -701,7 +713,7 @@ public final class Mirror {
                 // sun. 0.6.0: worked out here and kept in the key (5 bits), so the second pass reads no depth.
                 uint fade = uint(smoothstep(0.05, 0.45, p.y - u_Plane.x) * 31.0 + 0.5);
                 // The source lowest on the screen wins (key: seen from above, its row, its column, the fade).
-                imageAtomicMin(u_Keys, ivec2(t * vec2(size)), top | (uint(src.y) << 18) | (uint(src.x) << 5) | fade);
+                imageAtomicMin(u_Keys, min(ivec2(t * vec2(size)), size - 1), top | (uint(src.y) << 18) | (uint(src.x) << 5) | fade);
             }
             """;
 

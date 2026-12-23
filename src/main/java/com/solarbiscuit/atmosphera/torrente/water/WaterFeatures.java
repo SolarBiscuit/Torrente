@@ -15,6 +15,7 @@ import com.solarbiscuit.atmosphera.lib.wind.Wind;
 import com.solarbiscuit.atmosphera.lib.wind.WindVector;
 import com.solarbiscuit.atmosphera.torrente.Torrente;
 import com.solarbiscuit.atmosphera.torrente.TorrenteConfig;
+import com.solarbiscuit.atmosphera.torrente.style.CausticStyle;
 import com.solarbiscuit.atmosphera.torrente.style.Styles;
 import com.solarbiscuit.atmosphera.torrente.style.WaterStyle;
 import net.minecraft.client.Minecraft;
@@ -57,7 +58,8 @@ public final class WaterFeatures {
 
         AtmosFeature shading = AtmosFeature.builder(Torrente.MOD_ID, "water_shading")
                 .provides(Capability.WATER_SHADING)
-                .uses(AtmosFeature.Uses.TERRAIN_SHADER, AtmosFeature.Uses.MESH_BITS, AtmosFeature.Uses.SCENE_DEPTH)
+                .uses(AtmosFeature.Uses.TERRAIN_SHADER, AtmosFeature.Uses.MESH_BITS, AtmosFeature.Uses.SCENE_DEPTH,
+                        AtmosFeature.Uses.FACE_NORMAL)
                 .switchedBy(TorrenteConfig.shading)
                 .enabledWhen(() -> TorrenteConfig.shading.enabled().get() && notVanilla())
                 .register();
@@ -236,10 +238,14 @@ public final class WaterFeatures {
                 WaterFeatures::writeWaves);
         FrameUniforms.vec4("torrente_Caustics", "x: strength, y: cells per block, z: fade depth, w: layers", out -> {
             WaterStyle s = frameStyle;
-            out[0] = s.caustics() * TorrenteConfig.causticStrength.get().floatValue() * TorrenteConfig.CAUSTIC_SCALE;
-            out[1] = s.causticScale();
+            // 0.10.0: the caustic style's own size and gain go in here, so the shader knows nothing of styles.
+            CausticStyle pattern = Styles.causticStyle(s);
+            boolean two = CausticMap.twoLayers();
+            out[0] = s.caustics() * TorrenteConfig.causticStrength.get().floatValue() * TorrenteConfig.CAUSTIC_SCALE
+                    * pattern.gain(two, s.causticSharpness());
+            out[1] = s.causticScale() * pattern.size;
             out[2] = s.causticFade();
-            out[3] = TorrenteConfig.quality.get() == TorrenteConfig.Quality.HIGH ? 2f : 1f;
+            out[3] = two ? 2f : 1f;
         });
         // 0.5.0 (Lagoon): a shallow-water colour and the caustics' tint and edge sharpness.
         FrameUniforms.vec4("torrente_Shallow", "rgb: shallow-water colour, a: how much shallow water takes it", out -> {
@@ -312,10 +318,11 @@ public final class WaterFeatures {
 
     private static AtmosFeature causticsFeature;
 
-    /** The style's caustic edge sharpness this frame (1: as before 0.5.0), for the caustic map. */
-    static float causticSharpness() {
-        return frameStyle.causticSharpness();
+    /** 0.10.0: the caustic pattern of this frame's style, for the frame slots. */
+    static CausticStyle causticStyle() {
+        return Styles.causticStyle(frameStyle);
     }
+
     private static final Object COLUMN_OWNER = new Object();
     /** The smallest window (256 blocks): caustics fade out within the vanilla render distance anyway. */
     private static final int COLUMN_SIZE = 256;
@@ -396,11 +403,16 @@ public final class WaterFeatures {
                 // 0.4.1: rings come faster in heavy rain and sparser in drizzle (the library's Weather service; 0.8
                 // is ordinary rain, so without a weather mod nothing changes).
                 com.solarbiscuit.atmosphera.lib.world.Weather.current(level, Minecraft.getInstance().getFrameTime(), WEATHER);
-                out[1] = rain * Math.max(0.4f, Math.min(1.4f, WEATHER.modelled ? WEATHER.intensity / Math.max(rain, 0.05f) / 0.8f : 1f));
+                out[1] = ringStrength(rain, WEATHER);
             }
         }
         out[2] = TorrenteConfig.causticDispersion.get() && TorrenteConfig.quality.get() == TorrenteConfig.Quality.HIGH ? 1f : 0f;
         out[3] = frameStyle.skyBlend();
+    }
+
+    /** How strongly rain rings show: the rain level, more in heavy rain and less in drizzle (0.10.0: puddles use it too). */
+    static float ringStrength(float rain, com.solarbiscuit.atmosphera.lib.world.Weather.Sample weather) {
+        return rain * Math.max(0.4f, Math.min(1.4f, weather.modelled ? weather.intensity / Math.max(rain, 0.05f) / 0.8f : 1f));
     }
 
     /** Columns tested for rain: the camera's and four 16 blocks away (rings are drawn within 40 blocks). */

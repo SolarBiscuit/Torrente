@@ -1,5 +1,5 @@
 {
-  "_comment": "Torrente water style 'Celestial' (reworked from scratch in 0.8.0 'Palette'): stylized night-sky water. Three hard depth bands (turquoise shallows, cobalt water, indigo-violet deeps) with ordered dithering at their edges, the sky reflection and a capped sun and moon ribbon in hard steps, a dark ink rim at the waterline and rings running out through the shallows. Color splitting (red, green and blue apart at the waves' edges) when the water.color_split option is on. Original values. Override by shipping assets/torrente/styles/celestial.json in a resource pack; colors are #RRGGBB.",
+  "_comment": "Torrente water style 'Celestial' (reworked from scratch in 0.8.0 'Palette'): stylized night-sky water. Three hard depth bands (turquoise shallows, cobalt water, indigo-violet deeps) with ordered dithering at their edges, the sky reflection and a capped sun and moon ribbon in hard steps, a soft cobalt rim at the waterline (0.10.0: near-black before) and rings running out through the shallows. Color splitting (red, green and blue apart at the waves' edges) when the water.color_split option is on. Original values. Override by shipping assets/torrente/styles/celestial.json in a resource pack; colors are #RRGGBB.",
   "water_color": "#2A5FB8",
   "shallow_color": "#47D1DA",
   "deep_color": "#1B1D5E",
@@ -19,6 +19,7 @@
   "caustics": 1.2,
   "caustic_scale": 1.0,
   "caustic_fade": 10,
+  "caustic_style": "atmosphera",
   "caustic_sharpness": 2.5,
   "caustic_tint": "#BFE9FF",
   "fog_color": "#181A52",
@@ -30,6 +31,6 @@
   "cel_bands": 1,
   "dither": 1.0,
   "highlight_steps": 3,
-  "ink": 0.8,
+  "ink": 0.35,
   "color_split": 1.0
 }

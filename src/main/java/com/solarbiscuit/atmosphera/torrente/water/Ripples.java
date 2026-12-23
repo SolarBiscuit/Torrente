@@ -54,8 +54,8 @@ import org.lwjgl.system.MemoryStack;
  * 0.5.8 (T-1): rings stop at blocks. The step reads the lib's column field (its water top per block column): a cell
  * whose column has no open water (a pillar, a dock over it, the shore) is a wall that holds no wave, and a neighbour
  * across a wall, or across a change of water height, counts as the cell itself, so rings reflect there instead of
- * running through. Columns, so 2.5D, and block-stepped (4 cells a block). Without the field (not scanned yet) the grid
- * runs open as before.
+ * running through. Columns, so 2.5D, and block-stepped (4 cells a block). Without the field, and in columns it has not
+ * scanned yet (0.10.0: they were walls), the grid runs open as before.
  */
 public final class Ripples {
     static final int SIZE = 128;
@@ -81,8 +81,9 @@ public final class Ripples {
      * 0.6.0: steps since the last splash. After 12 s the damping has left under 0.3% of a ring, so the grid sleeps: no
      * steps, and the water does not read it. The next splash starts a still grid round the camera.
      */
-    private static int quietSteps;
     private static final int SLEEP_AFTER = 240;
+    /** 0.10.0 (TOR-019): asleep from the start, so a world without a splash never makes the grid. */
+    private static int quietSteps = SLEEP_AFTER;
     // Grid origin, in cells (world x * 4), of the state in TEX[current], and of the next step.
     private static int originX;
     private static int originZ;
@@ -103,6 +104,7 @@ public final class Ripples {
         feature = AtmosFeature.builder(Torrente.MOD_ID, "ripples")
                 .provides(Capability.WATER_SHADING)
                 .uses(AtmosFeature.Uses.TERRAIN_SHADER, AtmosFeature.Uses.WORLD_PASS)
+                .respectOverlapWhen(TorrenteConfig.shading.respectOverlapSupplier()) // 0.10.0: as the water it belongs to
                 .enabledWhen(() -> TorrenteConfig.shading.enabled().get() && WaterFeatures.notVanilla() && TorrenteConfig.ripples.get())
                 .register();
         PostPasses.register(feature, PostPasses.Stage.BEFORE_TRANSLUCENT, 0, "torrente_ripples", Ripples::render);
@@ -302,8 +304,11 @@ public final class Ripples {
      * The next frame with ripples on starts a still grid.
      */
     static void update() {
-        if (TEX[0] != 0 && (feature == null || !feature.isActive() || Minecraft.getInstance().level == null)) {
-            releaseTargets();
+        if (feature == null || !feature.isActive() || Minecraft.getInstance().level == null) {
+            splats = 0; // 0.10.0: splashes the last step did not use came back as rings when ripples were switched on again
+            if (TEX[0] != 0) {
+                releaseTargets();
+            }
         }
     }
 
@@ -315,11 +320,10 @@ public final class Ripples {
     private static void leaveLevel() {
         splats = 0;
         accumulated = 0.0;
-        quietSteps = 0;
+        quietSteps = SLEEP_AFTER;
         fresh = true;
         drawnFrame = -1;
     }
-
 
     private static void render(PostPasses.Context ctx) {
         Minecraft mc = Minecraft.getInstance();
@@ -329,9 +333,6 @@ public final class Ripples {
         if (!PROGRAM.ready()) {
             return;
         }
-        if (TEX[0] == 0 && !createTargets()) {
-            return;
-        }
         if (splats > 0) {
             if (quietSteps >= SLEEP_AFTER) {
                 fresh = true; // waking: the old origin and rings are out of date
@@ -339,6 +340,9 @@ public final class Ripples {
             quietSteps = 0;
         } else if (quietSteps >= SLEEP_AFTER) {
             accumulated = 0.0;
+            return;
+        }
+        if (TEX[0] == 0 && !createTargets()) {
             return;
         }
         accumulated = Math.min(accumulated + AtmosClock.deltaSeconds(), STEP * 2.0);
@@ -435,6 +439,7 @@ public final class Ripples {
             if (FBO[i] == 0) {
                 Torrente.LOGGER.error("[Atmosphera] Torrente ripples are off: a framebuffer is incomplete");
                 failed = true;
+                break;
             }
         }
         fresh = true;
@@ -443,7 +448,6 @@ public final class Ripples {
         }
         return !failed;
     }
-
 
     private static void releaseTargets() {
         for (int i = 0; i < 2; i++) {
@@ -457,6 +461,7 @@ public final class Ripples {
         }
         current = 0;
         fresh = true;
+        quietSteps = SLEEP_AFTER;
     }
 
     /** Frees the program and the grid (the lib's shader reload); the next frame starts a still grid. */
@@ -472,7 +477,7 @@ public final class Ripples {
             uniform vec4 u_Shift;      // xy cells the grid moved since the last step, z 1 = start still, w damping
             uniform int u_SplatCount;
             uniform vec4 u_Splat[16];  // x, z in cells of the new grid, radius in cells, strength
-            uniform sampler2D u_Field; // 0.5.8: the lib's column field (RGBA16, g = water top, 0 = no open water)
+            uniform sampler2D u_Field; // 0.5.8: the lib's column field (RGBA16, g = water top, 0 = no open water; b = 0: not scanned)
             uniform ivec4 u_FieldInfo; // xy the new grid's corner in cells (world x, z times 4), z field size, w 1 = on
             in vec2 v_Uv;
             out vec4 fragColor;
@@ -489,14 +494,14 @@ public final class Ripples {
             }
 
             // 0.5.8 (T-1): the water top of a cell's block column (sixteenths of a block), or -1 where there is no open
-            // water (a block stands in it or over it). 0 everywhere while the field is off.
+            // water (a block stands in it or over it). 0 where it is not known: the field off, or the column not scanned.
             float rip_water(ivec2 c) {
                 if (u_FieldInfo.w == 0) {
                     return 0.0;
                 }
                 ivec2 b = (u_FieldInfo.xy + c) >> 2;
-                float g = texelFetch(u_Field, b & ivec2(u_FieldInfo.z - 1), 0).g * 65535.0;
-                return g > 0.5 ? g : -1.0;
+                vec2 f = texelFetch(u_Field, b & ivec2(u_FieldInfo.z - 1), 0).gb * 65535.0;
+                return f.y < 0.5 ? 0.0 : (f.x > 0.5 ? f.x : -1.0);
             }
 
             // A neighbour's height, or the cell's own across a wall or a water-height step (the ring reflects).
@@ -506,7 +511,7 @@ public final class Ripples {
                     return rip_prev(c).r;
                 }
                 float t = rip_water(c);
-                return t >= 0.0 && abs(t - top) < 8.0 ? rip_prev(c).r : own;
+                return t >= 0.0 && (t == 0.0 || top == 0.0 || abs(t - top) < 8.0) ? rip_prev(c).r : own;
             }
 
             void main() {

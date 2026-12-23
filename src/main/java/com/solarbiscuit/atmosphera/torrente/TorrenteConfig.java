@@ -9,12 +9,15 @@ public final class TorrenteConfig {
     /**
      * 0.5.0: Unbound became ATMOSPHERA, Aurora CELESTIAL, Reimagined VANILLA_PLUS; the old Vanilla Plus became VANILLA
      * (vanilla water outright: Torrente's water shading, waves, caustics and underwater fog stay off) and Glimmer was
-     * replaced by LAGOON. Saved values are converted once ({@link Torrente}). 0.8.0: VANILLA_PLUS retired (saved values
+     * replaced by LAGOON. Saved values are converted once ({@link TorrenteClient}). 0.8.0: VANILLA_PLUS retired (saved values
      * become VANILLA; its file is in LegacyCode/Torrente/0.7.0-vanilla-plus/).
      */
     public enum Style { ATMOSPHERA, LAGOON, CELESTIAL, NAUTICUS, VANILLA, CUSTOM }
 
     public enum Quality { LOW, HIGH }
+
+    /** 0.10.0: the caustic pattern; AUTO takes the water style's own ({@code caustic_style} in its file). */
+    public enum CausticPattern { AUTO, ATMOSPHERA, NATURALE, TROPICAL }
 
     /** 0.6.0: the planar reflection's size; FULL is what HIGH quality always drew. */
     public enum MirrorResolution { HALF, FULL }
@@ -26,7 +29,7 @@ public final class TorrenteConfig {
 
     public static AtmosConfig.FeatureSwitch shading;
     public static AtmosOption<Style> style;
-    /** 0.5.0: marks a file whose style value uses the 0.5.0 names (written by Forge; see Torrente.convertStyleNames). */
+    /** 0.5.0: marks a file whose style value uses the 0.5.0 names (written by Forge; see TorrenteClient.convertStyleNames). */
     public static AtmosOption<Integer> styleNames;
     public static AtmosOption<Quality> quality;
     public static AtmosOption<DepthMode> depthMode;
@@ -51,6 +54,8 @@ public final class TorrenteConfig {
     public static AtmosOption<Boolean> waterline;
     public static AtmosOption<Boolean> causticDispersion;
     public static AtmosConfig.FeatureSwitch caustics;
+    /** 0.10.0 "Caustic styles". */
+    public static AtmosOption<CausticPattern> causticPattern;
     public static AtmosOption<Double> causticStrength;
     /** causticStrength slider value to shader strength: 50% on the slider = 0.2, the old 20%. */
     public static final float CAUSTIC_SCALE = 0.4f;
@@ -162,6 +167,11 @@ public final class TorrenteConfig {
         config.section("caustics", "Caustics", "Caustics: moving light patterns on blocks under water.");
         caustics = config.featureSwitch("enabled", true, "Caustics",
                 "Light patterns on the floor and walls of shallow sunlit water.");
+        causticPattern = config.choice("style", CausticPattern.AUTO, ChangeTier.LIVE, "Caustic style",
+                "The pattern of the light. AUTO: the one that goes with the water style (Lagoon: Tropical, Nauticus: "
+                        + "Naturale, the others: Atmosphera). ATMOSPHERA: a fine net of thin lines. NATURALE: slow, uneven "
+                        + "threads of light, as in a real pool. TROPICAL: a large, bright net with soft edges. All three "
+                        + "are equally bright overall.");
         // New key (was strength, 0-200%): 50% here is the old 20%, the look players settled on (2026-11-02).
         causticStrength = config.percent("intensity", 0.5, 0.0, 1.0, ChangeTier.LIVE, "Caustic strength",
                 "How bright the caustic pattern is. 50% is the default; 100% is twice as bright.");
@@ -186,7 +196,8 @@ public final class TorrenteConfig {
                 "How much of the open ground puddles cover in full rain. 100% is the default; 200% floods most of it.");
 
         // 0.2.6: on the main page (was a page of its own). 0.5.0: a dropdown group with a heading per part; the TOML
-        // section and keys are unchanged.
+        // section and keys are unchanged. 0.10.0: the caustics and fog sliders reach what the shipped styles use (Lagoon:
+        // 320% and 350%).
         config.section("custom", "Custom style", "Custom style: the water style used while water.style = CUSTOM.");
         config.subheading("colour", "Colour");
         colorR = config.slider("color_r", 40, 0, 255, 1, ChangeTier.LIVE, "Water red", "Deep water colour, red.");
@@ -216,7 +227,7 @@ public final class TorrenteConfig {
                 "How strongly ripples bend what lies under the water.");
         foamStrength = config.percent("foam", 0.5, 0.0, 1.0, ChangeTier.LIVE, "Foam strength", "Shore foam strength.");
         config.subheading("caustics", "Caustics");
-        causticsStyle = config.percent("caustics", 1.0, 0.0, 2.0, ChangeTier.LIVE, "Style caustics",
+        causticsStyle = config.percent("caustics", 1.0, 0.0, 4.0, ChangeTier.LIVE, "Style caustics",
                 "Caustic strength of the style.");
         causticScale = config.percent("caustic_scale", 1.0, 0.25, 2.0, ChangeTier.LIVE, "Caustic size",
                 "Caustic cells per block (higher = smaller cells).");
@@ -228,7 +239,7 @@ public final class TorrenteConfig {
         fogB = config.slider("fog_b", 130, 0, 255, 1, ChangeTier.LIVE, "Fog blue", "Underwater fog colour, blue.");
         fogMix = config.percent("fog_mix", 0.7, 0.0, 1.0, ChangeTier.LIVE, "Fog colour mix",
                 "How much the fog colour above replaces the biome's water fog colour.");
-        fogDistance = config.percent("fog_distance", 1.2, 0.25, 3.0, ChangeTier.LIVE, "Fog distance",
+        fogDistance = config.percent("fog_distance", 1.2, 0.25, 4.0, ChangeTier.LIVE, "Fog distance",
                 "Underwater visibility of the style, relative to vanilla.");
         config.register();
     }

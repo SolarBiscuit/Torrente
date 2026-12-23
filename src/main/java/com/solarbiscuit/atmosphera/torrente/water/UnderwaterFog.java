@@ -10,6 +10,7 @@ import com.solarbiscuit.atmosphera.torrente.style.WaterStyle;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.util.Mth;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.material.FogType;
@@ -50,7 +51,8 @@ public final class UnderwaterFog {
         }
         WaterStyle style = Styles.active(AtmosClient.frame());
         float scale = style.fogDistance() * TorrenteConfig.visibility.get().floatValue();
-        event.setFarPlaneDistance(event.getFarPlaneDistance() * scale);
+        // 0.10.0 (TOR-006): never at or before the near distance: fog divides by the difference.
+        event.setFarPlaneDistance(Math.max(event.getFarPlaneDistance() * scale, event.getNearPlaneDistance() + 0.5f));
         event.setCanceled(true);
     }
 
@@ -74,8 +76,8 @@ public final class UnderwaterFog {
         float brightness = Math.min(1.5f, luminance(r, g, b) / Math.max(baseLum, 0.02f));
         float[] target = style.fogColor();
         float mix = style.fogMix();
-        event.setRed(r + (target[0] * brightness - r) * mix);
-        event.setGreen(g + (target[1] * brightness - g) * mix);
-        event.setBlue(b + (target[2] * brightness - b) * mix);
+        event.setRed(Mth.clamp(r + (target[0] * brightness - r) * mix, 0f, 1f));
+        event.setGreen(Mth.clamp(g + (target[1] * brightness - g) * mix, 0f, 1f));
+        event.setBlue(Mth.clamp(b + (target[2] * brightness - b) * mix, 0f, 1f));
     }
 }

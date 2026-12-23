@@ -17,6 +17,7 @@
   "caustics": 1.0,
   "caustic_scale": 1.0,
   "caustic_fade": 10,
+  "caustic_style": "atmosphera",
   "fog_color": "#1A5C9E",
   "fog_mix": 0.75,
   "fog_distance": 1.4
