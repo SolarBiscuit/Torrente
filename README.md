@@ -37,7 +37,7 @@ Torrente is the water mod of the [Atmosphera](https://github.com/SolarBiscuit/At
 ### Caustics
 
 - **Caustics along the sun.** The pattern is looked up where the refracted sun ray meets the surface, so it moves with the sun and lines up with shadows. Walls show a proper slice of it, and faces are lit by their angle to the ray.
-- **Dispersion** on HIGH: red and blue focus a little apart, for colored edges in shallow water.
+- **Dispersion** (HIGH quality, off by default): red and blue focus a little apart, for colored edges in shallow water.
 - **Underwater shafts.** With Lumis, sun beams under water use the style's density and absorption color, modulated by the caustics.
 
 ### Compatibility
