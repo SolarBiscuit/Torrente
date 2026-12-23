@@ -83,7 +83,7 @@ Dates are not promised. Each feature release is a minor version (0.X.0). Version
 
 - Minecraft **1.20.1** with Forge **47.x**
 - Java **17** or newer
-- [AtmospheraLib](https://github.com/SolarBiscuit/AtmospheraLib) **0.13.0** or newer (current builds: Torrente 0.5.8, AtmospheraLib 0.13.10)
+- [AtmospheraLib](https://github.com/SolarBiscuit/AtmospheraLib) **0.17.6** or newer, 0.17.8 for puddles and rain rings under trees (current builds: Torrente 0.9.7, AtmospheraLib 0.17.8)
 - An Embeddium-based terrain renderer (developed and tested with Xenon 0.3.31)
 - Optional: Gale for wind-aligned waves, Lumis (its underwater shafts take Torrente's water colour), Atmosphera (its sky in the reflections), Stratos (rain rings follow its rain intensity), NeoVoxy for LOD water
 
