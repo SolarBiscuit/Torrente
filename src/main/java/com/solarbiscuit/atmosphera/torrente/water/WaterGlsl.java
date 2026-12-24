@@ -429,15 +429,10 @@ final class WaterGlsl {
                     float torrenteFarW = length(torrenteWorld - atmos_CameraPos.xyz) * 0.03;
                     float torrenteRough = torrente_Surface.z * 0.05 * torrenteFarW / (1.0 + torrenteFarW);
                     float torrenteMirror = atmos_sunMirror(torrenteR, torrenteRough);
-                    // 0.9.4 (T-9 with Atmosphera 0.18.4's golden sun): the disc's own shape (the widening's dimming taken
-                    // out: 1 at the center, about 0.55 at the limb, under 0.35 in the corona) picks white-gold to gold,
-                    // as the sky draws it. 0.9.6: only while the sun is golden (lib 0.17.8 atmos_SunDisc.y, Lumis's
-                    // Golden sun switch; an older lib reads 0, the white 0.9.3 mirror), without a branch. The 1% sheen
-                    // (the sky glow's 11.5 degree lobe, gone in Atmosphera 0.18.5) is gone: LegacyCode/Torrente/0.9.5-sheen.
-                    float torrenteR2 = atmos_SunDisc.x * atmos_SunDisc.x;
-                    float torrenteShape = torrenteMirror * (torrenteR2 + torrenteRough * torrenteRough) / max(torrenteR2, 1e-8);
-                    vec3 torrenteLimb = mix(vec3(1.0), mix(vec3(1.00, 0.97, 0.90), vec3(1.00, 0.80, 0.50),
-                            pow(clamp((1.0 - torrenteShape) / 0.65, 0.0, 1.0), 1.5)), atmos_SunDisc.y);
+                    float torrenteImage = torrenteMirror;
+                    // 0.10.3: the drawn sun's own light and color (lib 0.22.0): white where it is strong, its color where the waves
+                    // spread it thin; the classic sun keeps the white of 0.9.3 (atmos_SunDisc.z 0).
+                    vec3 torrenteLimb = vec3(1.0);
                     torrenteMirror *= min(torrenteF * 12.0, 1.0) * torrente_Lod.z * torrenteOpenSky * (1.0 - torrente_reflect.a)
                             * (1.0 - torrenteRain) * smoothstep(-0.02, 0.03, torrenteSunUp);
                     // 0.8.0 (Celestial): a hard-edged sun in the mirror, capped below full white (no gold, no sheen).
@@ -453,6 +448,9 @@ final class WaterGlsl {
                         vec3 torrenteDisc = (atmos_SunColor.w > 0.5
                                 ? atmos_SunColor.rgb / max(max(atmos_SunColor.r, max(atmos_SunColor.g, atmos_SunColor.b)), 1e-3)
                                 : torrenteSunCol) * torrenteLimb;
+                        if (torrente_Cel.z < 0.5) {
+                            torrenteDisc = mix(torrenteDisc, atmos_sunMirrorColor(torrenteImage), atmos_SunDisc.z);
+                        }
                         torrenteRgb = mix(torrenteRgb, torrenteDisc, torrenteMirror);
                         torrenteAlpha = max(torrenteAlpha, torrenteMirror);
                         torrentePremul = mix(torrentePremul, torrenteDisc, torrenteMirror);
@@ -741,7 +739,8 @@ final class WaterGlsl {
                                 torrenteRgb = mix(torrenteRgb, torrenteSky, torrenteF);
                                 // The sun's mirror image (water.sun_reflection, as on the water), gone in rain and shade.
                                 if (torrente_Lod.z > 0.0 && atmos_SunDir.y > -0.02) {
-                                    float torrenteSun = atmos_sunMirror(torrenteR, 0.01) * min(torrenteF * 12.0, 1.0)
+                                    float torrenteImage = atmos_sunMirror(torrenteR, 0.01);
+                                    float torrenteSun = torrenteImage * min(torrenteF * 12.0, 1.0)
                                             * torrente_Lod.z * (1.0 - atmos_Time.w) * smoothstep(-0.02, 0.03, atmos_SunDir.y);
                 #ifdef ATMOS_SUN_SHADOW
                                     if (torrenteSun > 0.002) {
@@ -751,6 +750,7 @@ final class WaterGlsl {
                                     vec3 torrenteDisc = atmos_SunColor.w > 0.5
                                             ? atmos_SunColor.rgb / max(max(atmos_SunColor.r, max(atmos_SunColor.g, atmos_SunColor.b)), 1e-3)
                                             : vec3(1.0, 0.97, 0.9);
+                                    torrenteDisc = mix(torrenteDisc, atmos_sunMirrorColor(torrenteImage), atmos_SunDisc.z);
                                     torrenteRgb = mix(torrenteRgb, torrenteDisc, torrenteSun);
                                 }
                                 diffuseColor.rgb = mix(diffuseColor.rgb, torrenteRgb, torrenteFilm);
