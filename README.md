@@ -12,7 +12,7 @@ Torrente is the water mod of the [Atmosphera](https://github.com/SolarBiscuit/At
 
 ### Color and depth
 
-- **Water styles.** Atmosphera (the default), Lagoon, Celestial, Nauticus, Vanilla and a fully editable Custom style. Lagoon is very clear water with bright blues, turquoise shallows, sharp caustics and a color that follows the sky and fog. Celestial is stylized night-sky water: hard turquoise-to-indigo depth bands, stepped highlights, a faint line at the shore, and optional color splitting. Nauticus is a dark, stormy open sea: a long, steep swell, broken foam lanes along the wind, and green light through the crests. Vanilla is vanilla water with Torrente's effects off. Styles are JSON files, so a resource pack can replace or add them.
+- **Water styles.** Atmosphera (the default), Lagoon, Celestial, Nauticus, Vanilla and a fully editable Custom style. Lagoon is very clear water with bright blues, turquoise shallows, sharp caustics and a color that follows the sky and fog. Celestial is stylized night-sky water: soft-edged turquoise-to-indigo depth bands, stepped highlights, a faint line at the shore, and optional color splitting. Nauticus is a dark, stormy open sea: a long, steep swell, broken foam lanes along the wind, and green light through the crests. Vanilla is vanilla water with Torrente's effects off. Styles are JSON files, so a resource pack can replace or add them.
 - **Depth absorption.** Per-channel Beer-Lambert absorption over the real view thickness, from the scene depth. Shallow water is clear and deep water takes its color.
 - **Underwater fog** in the style's color, with the visibility set by the style.
 - **Exact depth for every effect.** Depth comes from the world's own water column instead of a skylight guess, so lit caves and the water under overhangs behave correctly.
@@ -75,7 +75,7 @@ Options are in Video Settings (a page per mod, and Atmosphera Home for all of th
 
 - Minecraft **1.20.1** with Forge **47.x**
 - Java **17** or newer
-- [AtmospheraLib](https://github.com/SolarBiscuit/AtmospheraLib) **0.19.0** or newer (current builds: Torrente 0.10.0, AtmospheraLib 0.19.0)
+- [AtmospheraLib](https://github.com/SolarBiscuit/AtmospheraLib) **0.19.0** or newer (current builds: Torrente 0.10.1, AtmospheraLib 0.19.0)
 - An Embeddium-based terrain renderer (developed and tested with Xenon 0.3.31)
 - Optional: Gale for wind-aligned waves, Lumis (its underwater shafts take Torrente's water color), Atmosphera (its sky in the reflections), Stratos (rain rings follow its rain intensity), NeoVoxy for LOD water
 

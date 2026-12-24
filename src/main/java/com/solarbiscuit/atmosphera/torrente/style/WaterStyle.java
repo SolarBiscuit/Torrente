@@ -38,11 +38,12 @@ import java.util.Set;
  * @param causticTint      0.5.0: caustic light colour (white: none)
  * @param scattering       0.8.0: sunlight scattered inside the water towards the eye (0: none, as before 0.8.0)
  * @param deepColor        0.8.0: the color of the deepest band (cel bands; Celestial)
- * @param celBands         0.8.0: 0 or 1, water in three hard depth bands (shallow, water and deep color) instead of a smooth
+ * @param celBands         0.8.0: 0 or 1, water in three depth bands (shallow, water and deep color) instead of a smooth
  *                         blend (Celestial)
- * @param dither           0.8.0: 0..1, ordered (4 x 4 Bayer) dithering across the band edges
+ * @param dither           0.8.0: 0..1, ordered (4 x 4 Bayer) dithering across the band edges (0.10.1: none in Celestial,
+ *                         where it read as pixelated water)
  * @param highlightSteps   0.8.0: 0 smooth highlights; 2-8: the sky reflection and a capped sun and moon ribbon in that many
- *                         hard steps
+ *                         steps
  * @param ink              0.8.0: 0..1, a dark ink rim at the waterline and rings in shallow water (cel bands only)
  * @param colorSplit       0.8.0: 0..2, what lies under the water splits into red, green and blue at the waves' edges,
  *                         only while the water.color_split option is on
@@ -56,6 +57,8 @@ import java.util.Set;
  * @param crestMix         0.8.0: 0..1, how much the crests' light takes {@code crestColor} (0: the water color, as before)
  * @param crest            0.8.0: 0..3, strength of the light through the crests (1: as before)
  * @param causticStyle     0.10.0: the caustic pattern while the caustics.style option is AUTO
+ * @param bandSoftness     0.10.1: 0..1, how softly the bands, the highlight steps and the shore rings blend at their edges
+ *                         (0: hard edges, as before)
  */
 public record WaterStyle(float[] waterColor, float biomeTint, float opacity, float[] absorption, float reflection,
                          float specular, float waveNormals, float texture, float refraction, float foam,
@@ -64,7 +67,7 @@ public record WaterStyle(float[] waterColor, float biomeTint, float opacity, flo
                          float causticSharpness, float[] causticTint, float scattering, float[] deepColor,
                          float celBands, float dither, float highlightSteps, float ink, float colorSplit,
                          float swellSlope, float swellPeak, float swellLength, float whitecaps, float[] crestColor,
-                         float crestMix, float crest, CausticStyle causticStyle) {
+                         float crestMix, float crest, CausticStyle causticStyle, float bandSoftness) {
 
     /** 0.10.0: the arrays are copied, so no two styles (nor {@link #FALLBACK}) share one. Readers must not write to them. */
     public WaterStyle {
@@ -81,7 +84,7 @@ public record WaterStyle(float[] waterColor, float biomeTint, float opacity, flo
     public static final WaterStyle FALLBACK = new WaterStyle(rgb(0x2E6EB8), 0.6f, 0.35f,
             new float[]{0.25f, 0.09f, 0.06f}, 1f, 1f, 0.6f, 0.2f, 1f, 0.5f, 1f, 1f, 10f, rgb(0x14467F), 0.7f, 1.2f,
             rgb(0x2E6EB8), 0f, 0f, 1f, new float[]{1f, 1f, 1f}, 0f, rgb(0x14467F), 0f, 0f, 0f, 0f, 0f,
-            1f, 0f, 1f, 0f, rgb(0x2E6EB8), 0f, 1f, CausticStyle.ATMOSPHERA);
+            1f, 0f, 1f, 0f, rgb(0x2E6EB8), 0f, 1f, CausticStyle.ATMOSPHERA, 0f);
 
     /**
      * 0.5.0: the VANILLA style's values. Its water features are off, so only what other mods read matters: no
@@ -89,7 +92,7 @@ public record WaterStyle(float[] waterColor, float biomeTint, float opacity, flo
      */
     public static final WaterStyle NEUTRAL = new WaterStyle(rgb(0x3F76E4), 1f, 0.6f, new float[]{0f, 0f, 0f}, 0f, 0f, 0f,
             1f, 0f, 0f, 0f, 1f, 10f, rgb(0x3F76E4), 0f, 1f, rgb(0x3F76E4), 0f, 0f, 1f, new float[]{1f, 1f, 1f}, 0f,
-            rgb(0x3F76E4), 0f, 0f, 0f, 0f, 0f, 1f, 0f, 1f, 0f, rgb(0x3F76E4), 0f, 1f, CausticStyle.ATMOSPHERA);
+            rgb(0x3F76E4), 0f, 0f, 0f, 0f, 0f, 1f, 0f, 1f, 0f, rgb(0x3F76E4), 0f, 1f, CausticStyle.ATMOSPHERA, 0f);
 
     /**
      * A style file. A key that is missing keeps {@code base}'s value; one that is misspelled or holds the wrong kind of value
@@ -133,7 +136,8 @@ public record WaterStyle(float[] waterColor, float biomeTint, float opacity, flo
                 keys.color("crest_color", base.crestColor),
                 keys.num("crest_mix", base.crestMix, 0f, 1f),
                 keys.num("crest", base.crest, 0f, 3f),
-                keys.causticStyle("caustic_style", base.causticStyle));
+                keys.causticStyle("caustic_style", base.causticStyle),
+                keys.num("band_softness", base.bandSoftness, 0f, 1f));
         keys.finish();
         return style;
     }
@@ -162,7 +166,7 @@ public record WaterStyle(float[] waterColor, float biomeTint, float opacity, flo
                 FALLBACK.causticTint, FALLBACK.scattering, FALLBACK.deepColor, FALLBACK.celBands, FALLBACK.dither,
                 FALLBACK.highlightSteps, FALLBACK.ink, FALLBACK.colorSplit, FALLBACK.swellSlope, FALLBACK.swellPeak,
                 FALLBACK.swellLength, FALLBACK.whitecaps, FALLBACK.crestColor, FALLBACK.crestMix, FALLBACK.crest,
-                FALLBACK.causticStyle);
+                FALLBACK.causticStyle, FALLBACK.bandSoftness);
     }
 
     private static float[] rgb(int hex) {

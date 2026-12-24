@@ -317,6 +317,13 @@ final class WaterGlsl {
                 ivec2 torrenteI = ivec2(mod(floor(torrenteFrag), 4.0));
                 return (torrenteM[torrenteI.x + torrenteI.y * 4] + 0.5) / 16.0;
             }
+            // 0.10.1 (Celestial): v rounded down to whole steps, each step blended over soft / 2 either side of its edge
+            // (0: a hard edge). In the value's own units, so an edge is as soft near as far, whatever the pixel size.
+            float torrente_softFloor(float torrenteV, float torrenteSoft) {
+                float torrenteW = max(0.5 * torrenteSoft, 1e-3);
+                float torrenteI = floor(torrenteV - 0.5);
+                return torrenteI + smoothstep(0.5 - torrenteW, 0.5 + torrenteW, torrenteV - 0.5 - torrenteI);
+            }
             // Top surface: body (transmittance), Fresnel sky reflection, sun/moon glint and shore foam, in both forms.
             void torrente_shadeTop(vec3 torrenteV, vec3 torrenteN, float torrenteCos, vec3 torrenteWorld, float torrenteSky,
                                    vec3 torrenteScatter, vec3 torrenteLight, vec3 torrenteT, float torrenteThick,
@@ -359,15 +366,24 @@ final class WaterGlsl {
                 vec3 torrenteTs = torrenteT * (1.0 - torrente_Color.a * 0.5);
                 torrentePremul = torrenteScatter * (1.0 - torrenteTs);
                 torrenteKeep = torrenteTs;
-                // 0.8.0 (Celestial): three hard bands by how much of the bed shows (shallow, water and deep color), each
-                // with a fixed share of the bed showing through; ordered dithering breaks up the band edges. The light
-                // still sets the brightness (dark at night); the biome and the sky's hue do not tint a fixed palette.
+                // 0.8.0 (Celestial): three bands by how much of the bed shows (shallow, water and deep color), each with a
+                // fixed share of the bed showing through. The light still sets the brightness (dark at night); the biome
+                // and the sky's hue do not tint a fixed palette.
+                // 0.10.1: the bands blend into each other (band_softness). The Bayer dither that broke up their edges is
+                // a style's choice now, off in Celestial: seen at a low angle an edge covers a large part of the screen,
+                // and the dither showed there as a checkerboard of single pixels.
+                float torrenteDither = torrente_Cel.y > 0.0
+                        ? (torrente_bayer4(gl_FragCoord.xy) - 0.5) * torrente_Cel.y : 0.0;
+                float torrenteSoft = torrente_Volume.y;
                 if (torrente_Cel.x > 0.5) {
-                    float torrenteTm = dot(torrenteT, vec3(0.333))
-                            + (torrente_bayer4(gl_FragCoord.xy) - 0.5) * (0.16 * torrente_Cel.y);
-                    vec3 torrenteBand = torrenteTm > 0.62 ? torrente_Shallow.rgb
-                            : (torrenteTm > 0.28 ? torrente_Color.rgb : torrente_Deep.rgb);
-                    float torrenteBandKeep = torrenteTm > 0.62 ? 0.55 : (torrenteTm > 0.28 ? 0.25 : 0.0);
+                    float torrenteTm = dot(torrenteT, vec3(0.333)) + torrenteDither * 0.16;
+                    float torrenteBw = max(0.16 * torrenteSoft, 1e-4);
+                    float torrenteMid = smoothstep(0.28 - torrenteBw, 0.28 + torrenteBw, torrenteTm);
+                    float torrenteTop = smoothstep(0.62 - torrenteBw, 0.62 + torrenteBw, torrenteTm);
+                    float torrenteBandKeep = mix(0.25 * torrenteMid, 0.55, torrenteTop);
+                    // Blended premultiplied (each color times its cover), then back to the band's own color.
+                    vec3 torrenteBand = mix(mix(torrente_Deep.rgb, torrente_Color.rgb * 0.75, torrenteMid),
+                            torrente_Shallow.rgb * 0.45, torrenteTop) / (1.0 - torrenteBandKeep);
                     // Mostly the light's brightness, a little of its color: a sunset warms the bands, not turns them khaki.
                     torrenteBand *= mix(vec3(atmos_lum(torrenteLight)), torrenteLight, 0.35);
                     torrenteRgb = torrenteBand;
@@ -393,10 +409,10 @@ final class WaterGlsl {
                 float torrenteGraze = 1.0 - torrenteCos;
                 float torrenteGraze2 = torrenteGraze * torrenteGraze;
                 float torrenteF = (0.02 + 0.98 * torrenteGraze2 * torrenteGraze2 * torrenteGraze) * torrente_Surface.x;
-                // 0.8.0 (Celestial): the sky reflection in hard steps, dithered only close to a step's edge.
+                // 0.8.0 (Celestial): the sky reflection in steps. 0.10.1: soft ones, dithered only if the style asks.
                 if (torrente_Cel.z > 0.5) {
-                    torrenteF = floor(torrenteF * torrente_Cel.z + 0.5 + (torrente_bayer4(gl_FragCoord.xy) - 0.5)
-                            * torrente_Cel.y * 0.2) / torrente_Cel.z;
+                    torrenteF = torrente_softFloor(torrenteF * torrente_Cel.z + 0.5 + torrenteDither * 0.2, torrenteSoft)
+                            / torrente_Cel.z;
                     torrenteF = clamp(torrenteF, 0.0, 1.0);
                 }
                 torrenteRgb = mix(torrenteRgb, torrenteSkyCol, torrenteF);
@@ -427,7 +443,9 @@ final class WaterGlsl {
                     // 0.8.0 (Celestial): a hard-edged sun in the mirror, capped below full white (no gold, no sheen).
                     // 0.10.0: 0.6 (was 0.85): with the ribbon round it, it still read as a white hole in the water.
                     if (torrente_Cel.z > 0.5) {
-                        torrenteMirror = step(0.3, torrenteMirror) * 0.6;
+                        // 0.10.1: its edge as soft as the bands'.
+                        float torrenteMw = max(0.2 * torrenteSoft, 1e-4);
+                        torrenteMirror = smoothstep(0.3 - torrenteMw, 0.3 + torrenteMw, torrenteMirror) * 0.6;
                         torrenteLimb = vec3(1.0);
                     }
                     if (torrenteMirror > 0.002) {
@@ -471,7 +489,9 @@ final class WaterGlsl {
                 if (torrente_Cel.z > 0.5 && torrenteLi * torrenteOpenSky > 0.001) {
                     vec3 torrenteNr = normalize(vec3(torrenteN.x * 2.2, torrenteN.y, torrenteN.z * 2.2));
                     float torrenteRib = pow(max(dot(torrenteNr, torrente_halfway(torrenteL, torrenteV)), 0.0), 160.0);
-                    torrenteRib = floor(clamp(torrenteRib * 1.25, 0.0, 1.0) * torrente_Cel.z) / torrente_Cel.z;
+                    // 0.10.1: soft steps; past the last step the light stays level.
+                    torrenteRib = clamp(torrente_softFloor(torrenteRib * 1.25 * torrente_Cel.z, torrenteSoft) / torrente_Cel.z,
+                            0.0, 1.0);
                     torrenteRib *= 0.45 * (1.0 - 0.6 * smoothstep(0.3, 0.8, torrenteCos)) * torrenteLi * torrenteOpenSky;
                     if (torrenteRib > 0.001) {
                         torrenteRib *= torrente_sunlit();
@@ -564,7 +584,10 @@ final class WaterGlsl {
                 // the water beside it, and read as a hard shadow along every shore.
                 if (torrente_Deep.a > 0.0 && torrenteMeasured && torrenteFlat) {
                     float torrenteVd = torrenteThick * abs(torrenteV.y);
-                    float torrenteRing = step(0.76, fract(torrenteVd * 1.15 - atmos_Time.y * 0.45))
+                    // 0.10.1: the rings' edges as soft as the bands' (a ring is 0.24 of a cycle wide).
+                    float torrenteRw = max(0.12 * torrenteSoft, 1e-4);
+                    float torrenteRing = (1.0 - smoothstep(0.12 - torrenteRw, 0.12 + torrenteRw,
+                            abs(fract(torrenteVd * 1.15 - atmos_Time.y * 0.45 + 0.62) - 0.5)))
                             * (1.0 - smoothstep(0.8, 2.4, torrenteVd)) * smoothstep(0.16, 0.3, torrenteVd)
                             * 0.6 * torrente_Deep.a;
                     vec3 torrenteRingCol = mix(torrente_Shallow.rgb, vec3(1.0), 0.5) * torrenteLight;

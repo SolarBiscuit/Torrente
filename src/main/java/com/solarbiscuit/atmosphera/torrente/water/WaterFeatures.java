@@ -262,9 +262,11 @@ public final class WaterFeatures {
             out[2] = s.causticTint()[2];
             out[3] = s.causticSharpness();
         });
-        FrameUniforms.vec4("torrente_Volume", "x: sunlight scattered in the water (0.8.0; 0 none)", out -> {
-            out[0] = frameStyle.scattering();
-            out[1] = 0f;
+        FrameUniforms.vec4("torrente_Volume", "x: sunlight scattered in the water (0.8.0; 0 none), "
+                + "y: softness of the cel bands' and steps' edges (0.10.1; 0 hard)", out -> {
+            WaterStyle s = frameStyle;
+            out[0] = s.scattering();
+            out[1] = s.bandSoftness();
             out[2] = 0f;
             out[3] = 0f;
         });
