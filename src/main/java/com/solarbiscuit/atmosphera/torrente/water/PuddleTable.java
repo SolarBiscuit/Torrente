@@ -26,10 +26,15 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 /**
  * 0.9.0 "Puddles": the block states whose top face can hold a puddle, as a table indexed by block-state id that the
- * mesh threads read ({@link #holds}; published through a volatile field, so a mesh thread sees a whole table).
+ * mesh threads read ({@link #holds}; published through a volatile field).
+ * <p>
+ * 0.11.2: the table starts with the files' entries only; every other state is worked out when a mesh thread first asks for
+ * it ({@link Known}). Testing all states up front made ModernFix build the block-state cache of each one, which it leaves
+ * until needed: 25 s of the launch and 25 s of joining a world in a pack with 2 million states.
  * <p>
  * Rule: a full opaque cube ({@code isSolidRender}) without a fluid, plus the {@code surfaces} entries, minus the
  * {@code never} entries. The entries come from {@code assets/<namespace>/puddles/*.json} of the mods and resource
@@ -52,14 +57,61 @@ public final class PuddleTable extends SimplePreparableReloadListener<PuddleTabl
     record Lists(List<String> surfaces, List<String> never, int files) {
     }
 
-    private static volatile byte[] table = new byte[0];
+    private static volatile Known table = new Known(new byte[0]);
     private static volatile Lists lists = new Lists(List.of(), List.of(), 0);
 
-    /** Mesh threads: whether this state's top face may hold a puddle. One array read; no allocation. */
+    /** Mesh threads: whether this state's top face may hold a puddle. One array read after the first time; no allocation. */
     static boolean holds(BlockState state) {
-        byte[] t = table;
-        int id = Block.getId(state);
-        return id >= 0 && id < t.length && t[id] != 0;
+        return table.holds(Block.getId(state), state, PuddleTable::byRule);
+    }
+
+    /** The rule for a state that no file names: a full opaque cube without a fluid. */
+    private static boolean byRule(BlockState state) {
+        try {
+            return state.getFluidState().isEmpty() && state.isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+        } catch (RuntimeException e) {
+            return false; // a mod block that needs a real level: no puddles on it
+        }
+    }
+
+    /**
+     * What is known per state id: the files' entries from the start, the rest once it was asked for. Mesh threads may work
+     * out the same state at once: they store the same answer. No game classes in here, so that it can be tested.
+     */
+    static final class Known {
+        static final byte UNKNOWN = 0;
+        static final byte NO = 1;
+        static final byte YES = 2;
+
+        /** As built from the files, never written again: what a later build is compared with. */
+        private final byte[] entries;
+        private final byte[] states;
+
+        Known(byte[] entries) {
+            this.entries = entries;
+            this.states = entries.clone();
+        }
+
+        /** Id 0 is also what an unregistered state gets, and an id past the end came later: both are not stored. */
+        <T> boolean holds(int id, T state, Predicate<T> rule) {
+            if (id <= 0 || id >= states.length) {
+                return rule.test(state);
+            }
+            byte known = states[id];
+            if (known == UNKNOWN) {
+                known = rule.test(state) ? YES : NO;
+                states[id] = known;
+            }
+            return known == YES;
+        }
+
+        boolean sameEntries(byte[] other) {
+            return Arrays.equals(entries, other);
+        }
+
+        boolean isEmpty() {
+            return entries.length == 0;
+        }
     }
 
     @Override
@@ -138,40 +190,26 @@ public final class PuddleTable extends SimplePreparableReloadListener<PuddleTabl
     private static void rebuild(String when) {
         Lists l = lists;
         byte[] next = new byte[Block.BLOCK_STATE_REGISTRY.size()];
-        int failed = 0;
-        for (BlockState state : Block.BLOCK_STATE_REGISTRY) {
-            int id = Block.getId(state);
-            if (id < 0 || id >= next.length) {
-                continue;
-            }
-            try {
-                if (state.getFluidState().isEmpty() && state.isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) {
-                    next[id] = 1;
-                }
-            } catch (RuntimeException e) {
-                failed++; // a mod block that needs a real level: no puddles on it
-            }
-        }
         for (String entry : l.surfaces()) {
-            apply(next, entry, (byte) 1);
+            apply(next, entry, Known.YES);
         }
         for (String entry : l.never()) {
-            apply(next, entry, (byte) 0);
+            apply(next, entry, Known.NO);
         }
-        byte[] previous = table;
-        table = next;
-        if (Arrays.equals(previous, next)) {
-            return;
+        Known previous = table;
+        if (previous.sameEntries(next)) {
+            return; // the rule does not depend on tags or packs: what was worked out so far stays right
         }
+        table = new Known(next);
         int count = 0;
         for (byte b : next) {
-            count += b;
+            count += b == Known.UNKNOWN ? 0 : 1;
         }
-        Torrente.LOGGER.info("Puddle table built ({}): {} of {} block states hold puddles, from {} file(s){}.", when,
-                count, next.length, l.files(), failed > 0 ? "; " + failed + " states could not be tested" : "");
+        Torrente.LOGGER.info("Puddle table ready ({}): {} of {} block states named by {} file(s), the rest on first use.", when,
+                count, next.length, l.files());
         // Chunks meshed with the old table keep its bits until rebuilt.
         Minecraft mc = Minecraft.getInstance();
-        if (previous.length > 0 && mc.level != null && mc.levelRenderer != null) {
+        if (!previous.isEmpty() && mc.level != null && mc.levelRenderer != null) {
             mc.levelRenderer.allChanged();
         }
     }
