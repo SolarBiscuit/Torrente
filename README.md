@@ -24,6 +24,7 @@ Torrente is the water mod of the [Atmosphera](https://github.com/SolarBiscuit/At
 - **Sun and moon glints** (off by default), shaded by the sun's real visibility, and **crest glow**: light seen through the tops of the swell when looking toward a low sun.
 - **Refraction** of the scene behind the water, with Snell's window when looking up from below.
 - **Shore foam** that fades in and out with the water's vertical depth.
+- **Calm far water.** Waves too fine to draw at a distance fade out instead of shimmering.
 - **Puddles.** Rain leaves water on open ground (not on sand, snow or ice), under trees and huge mushrooms too.
 - **Waterline.** When the camera is half in the water, the line where the surface cuts the screen is drawn analytically.
 

@@ -84,7 +84,8 @@ final class WaterGlsl {
             #ifndef ATMOS_HOUR_CYCLE
             #define ATMOS_HOUR_CYCLE 0.0017453293
             #endif
-            vec3 torrente_swell(vec2 torrenteP) {
+            // 0.11.0: keep, the share of each of the three waves that is drawn (torrente_waveKeep; 1 in the vertex stage).
+            vec3 torrente_swell(vec2 torrenteP, vec3 torrenteKept) {
                 const vec2 torrenteD1 = vec2(0.8, 0.6);
                 const vec2 torrenteD2 = vec2(-0.36, 0.933);
                 const vec2 torrenteD3 = vec2(0.95, -0.312);
@@ -92,7 +93,7 @@ final class WaterGlsl {
                 vec3 torrenteK = vec3(0.55, 0.85, 1.6) / max(torrente_Swell.w, 0.25);
                 // 0.2.0: amplitudes weighted by how far each direction runs downwind (torrente_Swell, per frame on
                 // the CPU from the lib's wind axes, summing to the same height). Directions and phases never turn.
-                vec3 torrenteA = vec3(0.5, 0.3, 0.2) * torrente_Swell.xyz;
+                vec3 torrenteA = vec3(0.5, 0.3, 0.2) * torrente_Swell.xyz * torrenteKept;
                 vec3 torrentePh = vec3(dot(torrenteP, torrenteD1), dot(torrenteP, torrenteD2), dot(torrenteP, torrenteD3))
                         * torrenteK - atmos_Time.y * (vec3(745.0, 974.0, 1490.0) * ATMOS_HOUR_CYCLE);
                 vec3 torrenteS = sin(torrentePh);
@@ -108,6 +109,9 @@ final class WaterGlsl {
                 vec2 torrenteG = (torrenteD1 * torrenteC.x + torrenteD2 * torrenteC.y + torrenteD3 * torrenteC.z)
                         * torrente_Storm.x;
                 return vec3(dot(torrenteA, torrenteS), torrenteG) * torrente_Waves.x;
+            }
+            vec3 torrente_swell(vec2 torrenteP) {
+                return torrente_swell(torrenteP, vec3(1.0));
             }
             #endif
             """;
@@ -194,6 +198,24 @@ final class WaterGlsl {
                 }
                 return torrenteFade;
             }
+            // 0.11.0: waves too fine for the distance. A pixel covers a long strip of far water seen at a low angle; where that strip holds
+            // about half a wave or more, the wave cannot be drawn, it only shimmers (and its reflections with it). Each of the three
+            // swell waves and the ripples fade out there, by the strip's length across that wave, so crests seen side on stay
+            // longest. The same on both hosts. What was faded lives on as roughness: torrente_lost, the variance of the slope.
+            float torrente_lost = 0.0;
+            vec4 torrente_waveKeep(vec3 torrenteV, float torrenteDist) {
+                float torrenteBpp = torrenteDist * 1.4 * atmos_Screen.y;
+                float torrenteStretch = 1.0 / max(abs(torrenteV.y), 0.02);
+                vec2 torrenteAlong = torrenteV.xz * inversesqrt(max(dot(torrenteV.xz, torrenteV.xz), 1e-8));
+                // The directions and wave numbers of torrente_swell.
+                vec3 torrenteC2 = vec3(dot(torrenteAlong, vec2(0.8, 0.6)), dot(torrenteAlong, vec2(-0.36, 0.933)),
+                        dot(torrenteAlong, vec2(0.95, -0.312)));
+                torrenteC2 *= torrenteC2;
+                vec3 torrenteFoot = torrenteBpp * sqrt(torrenteC2 * (torrenteStretch * torrenteStretch - 1.0) + 1.0);
+                vec4 torrenteWaves = vec4(torrenteFoot * vec3(0.55, 0.85, 1.6) / max(torrente_Swell.w, 0.25),
+                        torrenteBpp * mix(1.0, torrenteStretch, 0.7) * 2.0) * 0.15915494;
+                return 1.0 - smoothstep(vec4(0.2), vec4(0.55), torrenteWaves);
+            }
             // 0.4.0: slope added by the ripples from movement (Xenon host only).
             vec2 torrente_contact = vec2(0.0);
             // Rain exposure for the rings (0.2.2): set from the column field rain top on Xenon water; -1 = use the
@@ -209,8 +231,13 @@ final class WaterGlsl {
                 torrenteFlat = abs(torrenteGeo.y) > 0.5;
                 if (torrenteFlat) {
                     vec2 torrenteSlope = vec2(0.0);
+                    vec4 torrenteKeepW = torrente_waveKeep(torrenteV, torrenteDist);
+                    vec4 torrenteGone = 1.0 - torrenteKeepW * torrenteKeepW;
                     if (torrente_Waves.x > 0.0) {
-                        vec3 torrenteSw = torrente_swell(torrenteWorld.xz);
+                        vec3 torrenteSw = torrente_swell(torrenteWorld.xz, torrenteKeepW.xyz);
+                        vec3 torrenteSteep = vec3(0.275, 0.255, 0.32) * torrente_Swell.xyz
+                                * (torrente_Waves.x * torrente_Storm.x / max(torrente_Swell.w, 0.25));
+                        torrente_lost = 0.5 * dot(torrenteSteep * torrenteSteep, torrenteGone.xyz);
                         torrente_swellH = torrenteSw.x;
                         torrente_swellG = torrenteSw.yz;
                         torrenteSlope = torrenteSw.yz;
@@ -245,7 +272,8 @@ final class WaterGlsl {
                             torrenteG += torrenteGf * torrenteFine;
                         }
                     }
-                    torrenteSlope += torrenteG * torrenteNorm + torrente_contact;
+                    torrente_lost += 0.02 * torrenteRip * torrenteRip * torrenteGone.w;
+                    torrenteSlope += torrenteG * (torrenteNorm * torrenteKeepW.w) + torrente_contact;
                     // Rain rings near the camera on water open to the sky (skylight as the exposure test until the
                     // lib's ColumnField gives the rain top), faded by distance and pixel footprint.
                     if (torrente_Light.y > 0.0 && torrenteDist < 40.0 && torrenteGeo.y > 0.5) {
@@ -394,19 +422,21 @@ final class WaterGlsl {
 
                 // Fresnel (Schlick, F0 0.02) sky reflection; covered water reflects much less sky.
                 vec3 torrenteR = reflect(torrenteV, torrenteN);
+                // 0.11.0: where the waves were faded, the faces turned to the eye still tilt the reflection up, on average.
+                vec3 torrenteRs = normalize(torrenteR + vec3(0.0, 1.5 * sqrt(torrente_lost), 0.0));
                 // 0.3.0: where the planar reflection has data, the scene above the water instead of the sky.
                 vec3 torrenteSkyCol = torrente_reflect.rgb;
                 if (torrente_reflect.a < 0.999) {
                     // 0.2.5: the drawn sky (lib SkyView, from a sky mod such as Atmosphera), else the fog-to-sky blend.
                     #ifdef ATMOS_SKY_VIEW
-                    vec3 torrenteOpen = atmos_skyView(torrenteR);
+                    vec3 torrenteOpen = atmos_skyView(torrenteRs);
                     #else
-                    vec3 torrenteOpen = mix(atmos_FogColor.rgb, atmos_SkyColor.rgb, smoothstep(0.0, 0.35, torrenteR.y));
+                    vec3 torrenteOpen = mix(atmos_FogColor.rgb, atmos_SkyColor.rgb, smoothstep(0.0, 0.35, torrenteRs.y));
                     #endif
                     torrenteOpen *= mix(0.12, 1.0, smoothstep(0.5, 0.95, torrenteSky));
                     torrenteSkyCol = mix(torrenteOpen, torrente_reflect.rgb, torrente_reflect.a);
                 }
-                float torrenteGraze = 1.0 - torrenteCos;
+                float torrenteGraze = 1.0 - min(sqrt(torrenteCos * torrenteCos + torrente_lost), 1.0);
                 float torrenteGraze2 = torrenteGraze * torrenteGraze;
                 float torrenteF = (0.02 + 0.98 * torrenteGraze2 * torrenteGraze2 * torrenteGraze) * torrente_Surface.x;
                 // 0.8.0 (Celestial): the sky reflection in steps. 0.10.1: soft ones, dithered only if the style asks.
@@ -428,6 +458,7 @@ final class WaterGlsl {
                 if (torrente_Lod.z > 0.0 && torrenteSunUp > -0.02) {
                     float torrenteFarW = length(torrenteWorld - atmos_CameraPos.xyz) * 0.03;
                     float torrenteRough = torrente_Surface.z * 0.05 * torrenteFarW / (1.0 + torrenteFarW);
+                    torrenteRough = sqrt(torrenteRough * torrenteRough + torrente_lost);
                     float torrenteMirror = atmos_sunMirror(torrenteR, torrenteRough);
                     float torrenteImage = torrenteMirror;
                     // 0.10.3: the drawn sun's own light and color (lib 0.22.0): white where it is strong, its color where the waves
