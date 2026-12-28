@@ -44,6 +44,8 @@ final class TorrenteClient {
             // 0.9.0: which blocks hold puddles (assets/<namespace>/puddles/*.json).
             e.registerReloadListener(new PuddleTable());
         });
+        MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.client.event.ClientPlayerNetworkEvent.LoggingIn e) ->
+                PuddleTable.onLogin()); // 0.11.6
         // 0.9.0: the lists' #tag entries resolve once the server has sent its tags.
         MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.TagsUpdatedEvent e) -> {
             if (e.getUpdateCause() == net.minecraftforge.event.TagsUpdatedEvent.UpdateCause.CLIENT_PACKET_RECEIVED) {

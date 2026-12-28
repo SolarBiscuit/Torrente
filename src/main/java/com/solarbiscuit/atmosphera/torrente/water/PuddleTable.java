@@ -4,9 +4,9 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import com.solarbiscuit.atmosphera.lib.state.ChunkRebuilds;
 import com.solarbiscuit.atmosphera.lib.util.AtmosJson;
 import com.solarbiscuit.atmosphera.torrente.Torrente;
-import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -45,8 +45,9 @@ import java.util.function.Predicate;
  *   "never":    ["minecraft:sand", "#minecraft:ice", "somemod:*"] }
  * }</pre>
  * Entries are a block id, {@code namespace:*} or {@code #namespace:tag}. Assets rather than data tags: a server without
- * Torrente sends its own tags, which would drop ours. Tags are bound only once the server has sent them, so the table is
+ * Torrente sends its own tags, which would drop ours. A server's tags are bound only once it has sent them, so the table is
  * built again on Forge's {@code TagsUpdatedEvent} ({@link #onTagsUpdated}); a changed table remeshes the loaded chunks.
+ * In singleplayer they are bound at login already ({@link #onLogin}).
  * Whether rain reaches a face (roofs, trees, a carpet on top) is decided per pixel from the column field's rain top.
  * <p>
  * Same approach as Gale's {@code WavingLoader}, with a smaller entry syntax (no block-state properties); a candidate for
@@ -187,6 +188,14 @@ public final class PuddleTable extends SimplePreparableReloadListener<PuddleTabl
         rebuild("tags");
     }
 
+    /**
+     * 0.11.6: render thread, at login, before the first chunk: Forge may have assigned the block-state ids anew, and in
+     * singleplayer the tags are bound already, so that the tag packet changes nothing any more.
+     */
+    public static void onLogin() {
+        rebuild("login");
+    }
+
     private static void rebuild(String when) {
         Lists l = lists;
         byte[] next = new byte[Block.BLOCK_STATE_REGISTRY.size()];
@@ -207,10 +216,9 @@ public final class PuddleTable extends SimplePreparableReloadListener<PuddleTabl
         }
         Torrente.LOGGER.info("Puddle table ready ({}): {} of {} block states named by {} file(s), the rest on first use.", when,
                 count, next.length, l.files());
-        // Chunks meshed with the old table keep its bits until rebuilt.
-        Minecraft mc = Minecraft.getInstance();
-        if (!previous.isEmpty() && mc.level != null && mc.levelRenderer != null) {
-            mc.levelRenderer.allChanged();
+        // Chunks meshed with the old table keep its bits until rebuilt. 0.11.6: the lib makes one rebuild of all requests.
+        if (!previous.isEmpty()) {
+            ChunkRebuilds.request("puddles (" + when + ")");
         }
     }
 
