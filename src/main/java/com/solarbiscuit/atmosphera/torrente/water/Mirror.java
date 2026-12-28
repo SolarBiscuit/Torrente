@@ -58,7 +58,7 @@ public final class Mirror {
     /** 0.5.1: the shared post-program holders (lib 0.11.0). {@link #failedWidth}: the targets. */
     private static final PostProgram SCATTER_PROGRAM = new PostProgram(Torrente.LOGGER, "Torrente mirror scatter",
             "Torrente reflections", () -> FULLSCREEN_VERTEX_430,
-            () -> "#version 430 core\n" + FrameUniforms.glslBlock() + com.solarbiscuit.atmosphera.lib.compat.lod.LodHost.GLSL + Mirror.SCATTER,
+            () -> "#version 430 core\n" + FrameUniforms.glslBlock() + com.solarbiscuit.atmosphera.lib.compat.lod.LodHost.GLSL + MirrorFloor.GLSL + Mirror.SCATTER,
             "u_Depth", "u_InvViewProj", "u_ViewProj", "u_Plane", "atmos_DhDepth", "u_Lod");
     private static final PostProgram RESOLVE_PROGRAM = new PostProgram(Torrente.LOGGER, "Torrente mirror resolve",
             "Torrente reflections", () -> FULLSCREEN_VERTEX_430, () -> Mirror.RESOLVE, "u_Scene", "u_Size");
@@ -628,7 +628,7 @@ public final class Mirror {
         drawnFrame = -1;
     }
 
-    /** After the version line, the frame block and {@code LodHost.GLSL}. */
+    /** After the version line, the frame block, {@code LodHost.GLSL} and {@link MirrorFloor#GLSL}. */
     static final String SCATTER = """
             layout(r32ui, binding = 0) uniform coherent uimage2D u_Keys;
             uniform sampler2D u_Depth;
@@ -684,8 +684,13 @@ public final class Mirror {
                             dot(vec4(u_InvViewProj[0].z, u_InvViewProj[1].z, u_InvViewProj[2].z, u_InvViewProj[3].z), ndc)) / w;
                     near = true;
                 }
-                // Only what stands above the water (and not the shore pixel at the water line itself).
-                if (p.y < u_Plane.x + 0.05) {
+                // Only what stands above the water (and not the shore pixel at the water line itself). 0.11.5: NeoVoxy's LODs lie a
+                // little closer in the depth buffer than they are, which lifts their sea above the plane: more room there.
+                float above = 0.05;
+                if (near && u_Lod.x < 0.5 && atmos_Lod.w > 0.5) {
+                    above = torrente_mirrorFloor(p, atmos_Lod.x);
+                }
+                if (p.y < u_Plane.x + above) {
                     return;
                 }
                 vec4 clip = u_ViewProj * vec4(p.x, 2.0 * u_Plane.x - p.y, p.z, 1.0);
@@ -709,7 +714,7 @@ public final class Mirror {
                 // 0.5.8 (T-2): things lying on the water (lily pads, about 0.1-0.2 above the plane) reflect faintly. In a
                 // real mirror the thing itself hides most of its image; here it showed whole, under itself, ignoring the
                 // sun. 0.6.0: worked out here and kept in the key (5 bits), so the second pass reads no depth.
-                uint fade = uint(smoothstep(0.05, 0.45, p.y - u_Plane.x) * 31.0 + 0.5);
+                uint fade = uint(smoothstep(above, above + 0.4, p.y - u_Plane.x) * 31.0 + 0.5);
                 // The source lowest on the screen wins (key: seen from above, its row, its column, the fade).
                 imageAtomicMin(u_Keys, min(ivec2(t * vec2(size)), size - 1), top | (uint(src.y) << 18) | (uint(src.x) << 5) | fade);
             }
