@@ -57,8 +57,9 @@ public final class Mirror {
     static final String FULLSCREEN_VERTEX_430 = GlslPrograms.FULLSCREEN_VERTEX.replace("#version 330 core", "#version 430 core");
     /** 0.5.1: the shared post-program holders (lib 0.11.0). {@link #failedWidth}: the targets. */
     private static final PostProgram SCATTER_PROGRAM = new PostProgram(Torrente.LOGGER, "Torrente mirror scatter",
-            "Torrente reflections", () -> FULLSCREEN_VERTEX_430, () -> Mirror.SCATTER,
-            "u_Depth", "u_InvViewProj", "u_ViewProj", "u_Plane", "u_LodDepth", "u_Lod");
+            "Torrente reflections", () -> FULLSCREEN_VERTEX_430,
+            () -> "#version 430 core\n" + FrameUniforms.glslBlock() + com.solarbiscuit.atmosphera.lib.compat.lod.LodHost.GLSL + Mirror.SCATTER,
+            "u_Depth", "u_InvViewProj", "u_ViewProj", "u_Plane", "atmos_DhDepth", "u_Lod");
     private static final PostProgram RESOLVE_PROGRAM = new PostProgram(Torrente.LOGGER, "Torrente mirror resolve",
             "Torrente reflections", () -> FULLSCREEN_VERTEX_430, () -> Mirror.RESOLVE, "u_Scene", "u_Size");
     /** The target size a framebuffer was incomplete at (0.10.0: tried again at another size; it stayed off for good). */
@@ -468,12 +469,11 @@ public final class Mirror {
             org.lwjgl.opengl.GL20C.glUniformMatrix4fv(SCATTER_PROGRAM.u(1), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
             org.lwjgl.opengl.GL20C.glUniformMatrix4fv(SCATTER_PROGRAM.u(2), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.viewProjection()));
             org.lwjgl.opengl.GL20C.glUniform4f(SCATTER_PROGRAM.u(3), planeRel, width, height, SEEN_FROM_ABOVE);
-            // 0.6.0 (T-10): Distant Horizons keeps its terrain in a depth texture of its own (near, far, on). NeoVoxy's is
-            // in the scene depth, but held at the far plane beyond it: those points get a distance between the two ranges.
+            // 0.6.0 (T-10): Distant Horizons keeps its terrain in a depth texture of its own; the lib's GLSL reads it (0.11.4: DH
+            // 3.4 stores it reversed, and all of the sky counted as land before the camera). NeoVoxy's is in the scene
+            // depth, but held at the far plane beyond it: those points get a distance between the two ranges.
             org.lwjgl.opengl.GL20C.glUniform1i(SCATTER_PROGRAM.u(4), 14);
-            org.lwjgl.opengl.GL20C.glUniform4f(SCATTER_PROGRAM.u(5),
-                    com.solarbiscuit.atmosphera.lib.compat.dh.DhBridge.nearPlane(),
-                    com.solarbiscuit.atmosphera.lib.compat.dh.DhBridge.farPlane(), lodDepth != 0 ? 1f : 0f,
+            org.lwjgl.opengl.GL20C.glUniform2f(SCATTER_PROGRAM.u(5), lodDepth != 0 ? 1f : 0f,
                     lodDepth == 0 && vanillaFar > 0f && lodFar > vanillaFar ? (float) Math.sqrt(lodFar * (double) vanillaFar) : 0f);
             GlslPrograms.drawFullscreen();
             GL11C.glColorMask(true, true, true, true);
@@ -628,15 +628,14 @@ public final class Mirror {
         drawnFrame = -1;
     }
 
+    /** After the version line, the frame block and {@code LodHost.GLSL}. */
     static final String SCATTER = """
-            #version 430 core
             layout(r32ui, binding = 0) uniform coherent uimage2D u_Keys;
             uniform sampler2D u_Depth;
             uniform mat4 u_InvViewProj;
             uniform mat4 u_ViewProj;
             uniform vec4 u_Plane;   // x plane height relative to the camera, yz target size, w SEEN_FROM_ABOVE
-            uniform sampler2D u_LodDepth;
-            uniform vec4 u_Lod;     // x near, y far, z 1 = u_LodDepth is bound; w distance for points held at the far plane
+            uniform vec2 u_Lod;     // x 1 = Distant Horizons' depth is bound; y distance for points held at the far plane
             in vec2 v_Uv;
 
             vec3 mir_point(vec2 uv, float depth) {
@@ -662,18 +661,17 @@ public final class Mirror {
                 bool near = false;
                 if (depth >= 1.0) {
                     // Sky, or Distant Horizons terrain: its own depth gives the distance along the view axis.
-                    if (u_Lod.z < 0.5) {
+                    if (u_Lod.x < 0.5) {
                         return;
                     }
-                    float d = textureLod(u_LodDepth, uv, 0.0).r;
-                    if (d >= 1.0) {
+                    float z = atmos_lodDistance(uv);
+                    if (z > 1e8) {
                         return;
                     }
-                    float z = 2.0 * u_Lod.x * u_Lod.y / (u_Lod.y + u_Lod.x - (d * 2.0 - 1.0) * (u_Lod.y - u_Lod.x));
                     vec3 q = mir_point(uv, 0.5);
                     p = q * (z / max((u_ViewProj * vec4(q, 1.0)).w, 1e-6));
-                } else if (u_Lod.w > 0.0 && depth >= 0.9999997) {
-                    p = normalize(mir_point(uv, 0.5)) * u_Lod.w;
+                } else if (u_Lod.y > 0.0 && depth >= 0.9999997) {
+                    p = normalize(mir_point(uv, 0.5)) * u_Lod.y;
                 } else {
                     // Only the height first: most pixels under the horizon stop here.
                     vec4 ndc = vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
