@@ -309,9 +309,11 @@ public final class CausticMap {
                 const float HOUR_CYCLE = 0.0017453293;
                 // atmos_hash22 (AtmospheraLib), copied: two numbers in [0, 1) from an integer cell.
                 vec2 cm_hash22(vec2 cell) {
-                    uvec2 q = uvec2(ivec2(cell)) * uvec2(1597334673u, 3812015801u);
-                    uint n = (q.x ^ q.y) * 1597334673u;
-                    return vec2(uvec2(n, n * 0x2c1b3c6du) >> 8u) / 16777216.0;
+                    uvec2 q = uvec2(ivec2(cell));
+                    uint n = (q.x ^ (q.y << 16u)) * 0xb5d22443u;
+                    n ^= n >> 16u;
+                    n *= n + 0xefa75a07u;
+                    return vec2(n >> 16u, (n ^ (n >> 16u)) & 0xffffu) / 65536.0;
                 }
                 // Moving cells, wrapped to the tile: the distances to the three nearest points, nearest first. y - x is
                 // 0 on an edge between two cells, z - x is 0 where three meet.
