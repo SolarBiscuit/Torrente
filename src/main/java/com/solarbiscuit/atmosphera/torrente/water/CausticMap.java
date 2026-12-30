@@ -3,15 +3,16 @@ package com.solarbiscuit.atmosphera.torrente.water;
 import com.solarbiscuit.atmosphera.lib.client.AtmosClient;
 import com.solarbiscuit.atmosphera.lib.client.DevFlags;
 import com.solarbiscuit.atmosphera.lib.feature.AtmosFeature;
+import com.solarbiscuit.atmosphera.lib.gpu.AtmosGl;
 import com.solarbiscuit.atmosphera.lib.gpu.FrameUniforms;
 import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
 import com.solarbiscuit.atmosphera.lib.gpu.GlCaps;
 import com.solarbiscuit.atmosphera.lib.gpu.GlStateSnapshot;
 import com.solarbiscuit.atmosphera.lib.gpu.GlslPrograms;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuResources;
-import com.solarbiscuit.atmosphera.lib.gpu.GpuTimers;
 import com.solarbiscuit.atmosphera.lib.gpu.PostPasses;
 import com.solarbiscuit.atmosphera.lib.gpu.PostProgram;
+import com.solarbiscuit.atmosphera.lib.gpu.PostUnits;
 import com.solarbiscuit.atmosphera.lib.gpu.TerrainSamplers;
 import com.solarbiscuit.atmosphera.lib.gpu.Textures;
 import com.solarbiscuit.atmosphera.lib.wind.AtmosClock;
@@ -161,7 +162,6 @@ public final class CausticMap {
         float layers = two ? 2f : 1f;
         GlStateSnapshot saved = GlStateSnapshot.save();
         try {
-            GpuTimers.begin("torrente_caustic_map");
             if (compute) {
                 GlCalls.useProgram(computeProgram);
                 GL20C.glUniform4f(computeInfo, time, edge, layers, style.ordinal());
@@ -184,8 +184,7 @@ public final class CausticMap {
                 GL20C.glUniform4f(PROGRAM.u(0), time, edge, layers, style.ordinal());
                 GlslPrograms.drawFullscreen();
             }
-            Textures.with2D(14, tex, MIPMAPS);
-            GpuTimers.end("torrente_caustic_map");
+            AtmosGl.generateMipmap(PostUnits.LAST, GL11C.GL_TEXTURE_2D, tex);
         } finally {
             saved.restore();
         }
@@ -201,12 +200,10 @@ public final class CausticMap {
         }
     }
 
-    private static final Runnable MIPMAPS = () -> GL30C.glGenerateMipmap(GL11C.GL_TEXTURE_2D);
-
     private static boolean createTarget() {
         tex = Textures.create2D("Torrente caustic map", SIZE, SIZE, GL30C.GL_RG8, GL30C.GL_RG, GL11C.GL_UNSIGNED_BYTE,
                 GL11C.GL_LINEAR, GL11C.GL_REPEAT);
-        Textures.with2D(14, tex, () -> {
+        Textures.with2D(PostUnits.LAST, tex, () -> {
             GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL12C.GL_TEXTURE_MAX_LEVEL, MIP_LEVELS);
             GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_LINEAR_MIPMAP_LINEAR);
             GL30C.glGenerateMipmap(GL11C.GL_TEXTURE_2D); // allocates the levels

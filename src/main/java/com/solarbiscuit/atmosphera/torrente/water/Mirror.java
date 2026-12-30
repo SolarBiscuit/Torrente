@@ -9,6 +9,7 @@ import com.solarbiscuit.atmosphera.lib.gpu.GlslPrograms;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuResources;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuTimers;
 import com.solarbiscuit.atmosphera.lib.gpu.PostPasses;
+import com.solarbiscuit.atmosphera.lib.gpu.PostUnits;
 import com.solarbiscuit.atmosphera.lib.gpu.RenderTargets;
 import com.solarbiscuit.atmosphera.lib.gpu.SceneTextures;
 import com.solarbiscuit.atmosphera.lib.gpu.TerrainSamplers;
@@ -459,20 +460,20 @@ public final class Mirror {
             GL30C.glClearBufferuiv(GL11C.GL_COLOR, 0, stack.ints(-1, -1, -1, -1));
             GlCalls.bindFramebuffer(GL30C.GL_FRAMEBUFFER, colourFbo);
             GL11C.glColorMask(false, false, false, false);
-            GL13C.glActiveTexture(GL13C.GL_TEXTURE14);
+            GL13C.glActiveTexture(PostUnits.texture(2));
             GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, lodDepth);
-            GL13C.glActiveTexture(GL13C.GL_TEXTURE12);
+            GL13C.glActiveTexture(PostUnits.texture(0));
             GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, depth);
             GlCalls.bindImageTexture(0, keys, 0, false, 0, GL42C.GL_READ_WRITE, GL30C.GL_R32UI);
             GlCalls.useProgram(SCATTER_PROGRAM.id());
-            org.lwjgl.opengl.GL20C.glUniform1i(SCATTER_PROGRAM.u(0), 12);
+            org.lwjgl.opengl.GL20C.glUniform1i(SCATTER_PROGRAM.u(0), PostUnits.unit(0));
             org.lwjgl.opengl.GL20C.glUniformMatrix4fv(SCATTER_PROGRAM.u(1), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
             org.lwjgl.opengl.GL20C.glUniformMatrix4fv(SCATTER_PROGRAM.u(2), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.viewProjection()));
             org.lwjgl.opengl.GL20C.glUniform4f(SCATTER_PROGRAM.u(3), planeRel, width, height, SEEN_FROM_ABOVE);
             // 0.6.0 (T-10): Distant Horizons keeps its terrain in a depth texture of its own; the lib's GLSL reads it (0.11.4: DH
             // 3.4 stores it reversed, and all of the sky counted as land before the camera). NeoVoxy's is in the scene
             // depth, but held at the far plane beyond it: those points get a distance between the two ranges.
-            org.lwjgl.opengl.GL20C.glUniform1i(SCATTER_PROGRAM.u(4), 14);
+            org.lwjgl.opengl.GL20C.glUniform1i(SCATTER_PROGRAM.u(4), PostUnits.unit(2));
             org.lwjgl.opengl.GL20C.glUniform2f(SCATTER_PROGRAM.u(5), lodDepth != 0 ? 1f : 0f,
                     lodDepth == 0 && vanillaFar > 0f && lodFar > vanillaFar ? (float) Math.sqrt(lodFar * (double) vanillaFar) : 0f);
             GlslPrograms.drawFullscreen();
@@ -484,11 +485,11 @@ public final class Mirror {
             // 0.6.2: the framebuffer bit too: the next frame clears the keys as an attachment, and nothing ordered that
             // clear after these image writes.
             GL42C.glMemoryBarrier(GL42C.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42C.GL_FRAMEBUFFER_BARRIER_BIT);
-            GL13C.glActiveTexture(GL13C.GL_TEXTURE13);
+            GL13C.glActiveTexture(PostUnits.texture(1));
             GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, scene);
             GlCalls.bindImageTexture(0, keys, 0, false, 0, GL42C.GL_READ_ONLY, GL30C.GL_R32UI);
             GlCalls.useProgram(RESOLVE_PROGRAM.id());
-            org.lwjgl.opengl.GL20C.glUniform1i(RESOLVE_PROGRAM.u(0), 13);
+            org.lwjgl.opengl.GL20C.glUniform1i(RESOLVE_PROGRAM.u(0), PostUnits.unit(1));
             org.lwjgl.opengl.GL20C.glUniform4f(RESOLVE_PROGRAM.u(1), width, height, 0f, 0f);
             GlslPrograms.drawFullscreen();
             GpuTimers.end("torrente_mirror_resolve");
@@ -499,15 +500,11 @@ public final class Mirror {
             drawnPlane = planeRel;
         } finally {
             GlCalls.bindImageTexture(0, 0, 0, false, 0, GL42C.GL_READ_ONLY, GL30C.GL_R32UI);
-            GL13C.glActiveTexture(GL13C.GL_TEXTURE12);
-            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
-            GL13C.glActiveTexture(GL13C.GL_TEXTURE13);
-            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
-            GL13C.glActiveTexture(GL13C.GL_TEXTURE14);
-            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
+            for (int i = 0; i < 3; i++) {
+                GL13C.glActiveTexture(PostUnits.texture(i));
+                GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
+            }
             saved.restore();
-            // The scene copies live on units 12 and 13 for the terrain programs: put them back.
-            SceneTextures.bind();
         }
         if (slotStale && drawnFrame == frame) {
             // 0.5.5: the first frame drawn after a gap (start, or the plane back on screen) had its slot written with

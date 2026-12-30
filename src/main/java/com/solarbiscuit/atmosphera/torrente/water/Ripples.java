@@ -15,6 +15,7 @@ import com.solarbiscuit.atmosphera.lib.gpu.GlslPrograms;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuResources;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuTimers;
 import com.solarbiscuit.atmosphera.lib.gpu.PostPasses;
+import com.solarbiscuit.atmosphera.lib.gpu.PostUnits;
 import com.solarbiscuit.atmosphera.lib.gpu.TerrainSamplers;
 import com.solarbiscuit.atmosphera.lib.shader.ShaderHook;
 import com.solarbiscuit.atmosphera.lib.shader.ShaderSnippets;
@@ -376,13 +377,13 @@ public final class Ripples {
             GL11C.glDepthMask(false);
             GL11C.glViewport(0, 0, SIZE, SIZE);
             GlCalls.useProgram(PROGRAM.id());
-            GL20C.glUniform1i(PROGRAM.u(0), 14);
-            // 0.5.8 (T-1): the column field on unit 13 marks where open water is (walls for the rings).
+            GL20C.glUniform1i(PROGRAM.u(0), PostUnits.unit(1));
+            // 0.5.8 (T-1): the column field marks where open water is (walls for the rings).
             ColumnField.use(FIELD_OWNER, mc.level, FIELD_SIZE);
             boolean field = ColumnField.ready() && ColumnField.texture() != 0 && ColumnField.size() > 0;
-            GL13C.glActiveTexture(GL13C.GL_TEXTURE13);
+            GL13C.glActiveTexture(PostUnits.texture(0));
             GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, field ? ColumnField.texture() : 0);
-            GL20C.glUniform1i(PROGRAM.u(4), 13);
+            GL20C.glUniform1i(PROGRAM.u(4), PostUnits.unit(0));
             int steps = 0;
             while ((accumulated >= STEP || fresh) && steps < 2) {
                 accumulated = Math.max(0.0, accumulated - STEP);
@@ -397,7 +398,7 @@ public final class Ripples {
                 }
                 int next = 1 - current;
                 GlCalls.bindFramebuffer(GL30C.GL_FRAMEBUFFER, FBO[next]);
-                GL13C.glActiveTexture(GL13C.GL_TEXTURE14);
+                GL13C.glActiveTexture(PostUnits.texture(1));
                 GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, TEX[current]);
                 GL20C.glUniform4f(PROGRAM.u(1), shiftX, shiftZ, fresh ? 1f : 0f, 0.975f);
                 GL20C.glUniform1i(PROGRAM.u(2), n);
@@ -419,9 +420,9 @@ public final class Ripples {
             GpuTimers.end("torrente_ripples_step");
             drawnFrame = AtmosClient.frame();
         } finally {
-            GL13C.glActiveTexture(GL13C.GL_TEXTURE13);
+            GL13C.glActiveTexture(PostUnits.texture(0));
             GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
-            GL13C.glActiveTexture(GL13C.GL_TEXTURE14);
+            GL13C.glActiveTexture(PostUnits.texture(1));
             GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
             saved.restore();
         }

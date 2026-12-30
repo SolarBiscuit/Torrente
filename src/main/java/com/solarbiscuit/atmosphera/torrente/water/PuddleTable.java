@@ -217,7 +217,8 @@ public final class PuddleTable extends SimplePreparableReloadListener<PuddleTabl
         Torrente.LOGGER.info("Puddle table ready ({}): {} of {} block states named by {} file(s), the rest on first use.", when,
                 count, next.length, l.files());
         // Chunks meshed with the old table keep its bits until rebuilt. 0.11.6: the lib makes one rebuild of all requests.
-        if (!previous.isEmpty()) {
+        // 0.11.8 (T-19): only while puddles run; switching them on rebuilds the chunks anyway (the light bits).
+        if (!previous.isEmpty() && Puddles.running()) {
             ChunkRebuilds.request("puddles (" + when + ")");
         }
     }

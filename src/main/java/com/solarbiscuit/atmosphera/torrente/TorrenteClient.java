@@ -66,22 +66,15 @@ final class TorrenteClient {
     private static void convertStyleNames() {
         java.util.Map<String, String> names = java.util.Map.of("VANILLA_PLUS", "VANILLA", "REIMAGINED", "VANILLA",
                 "AURORA", "CELESTIAL", "UNBOUND", "ATMOSPHERA", "GLIMMER", "LAGOON");
-        // 0.5.1: AtmospheraLib's one-time rewrite (0.11.0).
-        com.solarbiscuit.atmosphera.lib.options.ConfigMigration.Change change =
-                com.solarbiscuit.atmosphera.lib.options.ConfigMigration.rewrite("torrente-client.toml", "style_names", null,
-                        java.util.regex.Pattern.compile("(?m)^(\\s*style\\s*=\\s*\")([A-Za-z_]+)(\")"),
-                        old -> names.get(old.toUpperCase(java.util.Locale.ROOT)), Torrente.LOGGER, "water style");
-        if (change != null) {
-            Torrente.LOGGER.info("Torrente 0.5.0 renamed the water styles: your style {} is now {}.", change.before(), change.after());
-            return;
+        java.util.regex.Pattern style = java.util.regex.Pattern.compile("(?m)^(\\s*style\\s*=\\s*\")([A-Za-z_]+)(\")");
+        // 0.11.8: one read of the file and at most one write (lib 0.24.0)
+        com.solarbiscuit.atmosphera.lib.options.ConfigMigration.Session file =
+                com.solarbiscuit.atmosphera.lib.options.ConfigMigration.file("torrente-client.toml", Torrente.LOGGER);
+        if (file.rewrite("style_names", null, style, old -> names.get(old.toUpperCase(java.util.Locale.ROOT)), "water style",
+                "Torrente 0.5.0 renamed the water styles: your style {} is now {}.") == null) {
+            file.rewrite("torrente 0.8.0: no marker", null, style, old -> "VANILLA_PLUS".equalsIgnoreCase(old) ? "VANILLA" : null,
+                    "water style", "Torrente 0.8.0 retired the {} water style: your style is now {}.");
         }
-        com.solarbiscuit.atmosphera.lib.options.ConfigMigration.Change retired =
-                com.solarbiscuit.atmosphera.lib.options.ConfigMigration.rewrite("torrente-client.toml",
-                        "torrente 0.8.0: no marker", null,
-                        java.util.regex.Pattern.compile("(?m)^(\\s*style\\s*=\\s*\")([A-Za-z_]+)(\")"),
-                        old -> "VANILLA_PLUS".equalsIgnoreCase(old) ? "VANILLA" : null, Torrente.LOGGER, "water style");
-        if (retired != null) {
-            Torrente.LOGGER.info("Torrente 0.8.0 retired the Vanilla Plus water style: your style is now Vanilla.");
-        }
+        file.save();
     }
 }

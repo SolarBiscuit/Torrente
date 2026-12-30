@@ -52,6 +52,11 @@ public final class Puddles {
 
     private static BitField bit;
     private static AtmosFeature feature;
+
+    /** Whether chunks are meshed with the puddle bits now (0.11.8). */
+    static boolean running() {
+        return feature != null && feature.isActive();
+    }
     private static float coverage;
     private static float rainNow;
     private static boolean started;
