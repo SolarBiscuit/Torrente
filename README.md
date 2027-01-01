@@ -69,7 +69,7 @@ Torrente is built to a budget: **at most 0.2 ms of GPU time for the water fragme
   <img src="docs/img/torrente-cost.png" alt="Measured cost of Torrente's water features against the 0.2 ms budget" width="90%">
 </p>
 
-The figures below are the project's own measurements, taken with the in-repo scenes and tools on the RatPack 2.9 test client, an RX 7900 XTX, at 2560x1440. **They are AMD figures;** Torrente has also been run on an NVIDIA RTX 2080 Ti (Linux), and Intel is untested.
+The figures below are the project's own measurements, taken with the in-repo scenes and tools on the RatPack 2.9 test client, an RX 7900 XTX, at 2560x1440. **They are AMD figures;** Torrente has also been run on Linux, on an RX 7900 XTX with Mesa and on an NVIDIA RTX 2080 Ti, and Intel is untested.
 
 | Metric | Result |
 |---|---|
