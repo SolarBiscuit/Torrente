@@ -1179,10 +1179,14 @@ final class WaterGlsl {
     /**
      * LOD waves: top faces of sloped water quads (Voxy keeps them one voxel wide with shared corners, so nothing
      * cracks). Faded out past twice the transition end, where 0.1 blocks is far below a pixel.
+     *
+     * <p>0.11.10: {@code VOXY_EXT_QUAD_FLUID_SHAPE} (8) is read as a fraction, not with {@code &}. Mesa's compiler for AMD cards (25.2.8
+     * with LLVM 20.1) crashed, and the game with it, on any offset that hangs on that bit as an integer, in the version of the shader it
+     * makes for face culling, unless Gale's sway was in the same program. Linking does not show it: {@code draw_check.py} draws.
      */
     static String lodWaves(String surface) {
         return """
-                    if (%s(atmos_MaterialBits) != 0u && v.face == 1u && (v.quadFlags & VOXY_EXT_QUAD_FLUID_SHAPE) != 0u
+                    if (%s(atmos_MaterialBits) != 0u && v.face == 1u && fract(float(v.quadFlags & 255u) * 0.0625) >= 0.5
                             && torrente_Lod.x > 0.5) {
                         float torrenteFade = 1.0 - smoothstep(atmos_Lod.y, atmos_Lod.y * 2.0, length(position));
                         if (torrenteFade > 0.0) {
