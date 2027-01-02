@@ -32,15 +32,18 @@ import org.lwjgl.opengl.GL20C;
  */
 public final class Waterline {
     private static final float BAND = 0.12f;
-    /** 0.5.1: the shared post-program holder (lib 0.11.0). */
+    private static AtmosFeature feature;
+    /** 0.5.1: the shared post-program holder (lib 0.11.0). 0.11.9: compiled on the title screen. */
     private static final PostProgram PROGRAM = new PostProgram(Torrente.LOGGER, "Torrente waterline", "Torrente waterline",
-            () -> GlslPrograms.FULLSCREEN_VERTEX, () -> "#version 330 core\n" + Waterline.LINE, "u_InvViewProj", "u_Surface", "u_Fog");
+            () -> GlslPrograms.FULLSCREEN_VERTEX, () -> "#version 330 core\n" + Waterline.LINE, "u_InvViewProj", "u_Surface", "u_Fog")
+            .early(() -> feature != null && feature.isActive() && TorrenteConfig.waterline.get());
     private static final BlockPos.MutableBlockPos POS = new BlockPos.MutableBlockPos();
 
     private Waterline() {
     }
 
     static void register(AtmosFeature underwater) {
+        feature = underwater;
         PostPasses.register(underwater, PostPasses.Stage.AFTER_WEATHER, 20, "torrente_waterline", Waterline::render);
     }
 

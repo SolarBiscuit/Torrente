@@ -60,9 +60,11 @@ public final class Mirror {
     private static final PostProgram SCATTER_PROGRAM = new PostProgram(Torrente.LOGGER, "Torrente mirror scatter",
             "Torrente reflections", () -> FULLSCREEN_VERTEX_430,
             () -> "#version 430 core\n" + FrameUniforms.glslBlock() + com.solarbiscuit.atmosphera.lib.compat.lod.LodHost.GLSL + MirrorFloor.GLSL + Mirror.SCATTER,
-            "u_Depth", "u_InvViewProj", "u_ViewProj", "u_Plane", "atmos_DhDepth", "u_Lod");
+            "u_Depth", "u_InvViewProj", "u_ViewProj", "u_Plane", "atmos_DhDepth", "u_Lod")
+            .early(() -> feature != null && feature.isActive());
     private static final PostProgram RESOLVE_PROGRAM = new PostProgram(Torrente.LOGGER, "Torrente mirror resolve",
-            "Torrente reflections", () -> FULLSCREEN_VERTEX_430, () -> Mirror.RESOLVE, "u_Scene", "u_Size");
+            "Torrente reflections", () -> FULLSCREEN_VERTEX_430, () -> Mirror.RESOLVE, "u_Scene", "u_Size")
+            .early(() -> feature != null && feature.isActive());
     /** The target size a framebuffer was incomplete at (0.10.0: tried again at another size; it stayed off for good). */
     private static int failedWidth;
     private static int failedHeight;
@@ -92,7 +94,10 @@ public final class Mirror {
     private static final int MAX_SIDE = 8191;
     /** 0.5.5: true while {@link FrameUniforms#rewrite} re-runs {@link #writeSlot} after this frame's draw. */
     private static boolean rewriting;
-    private static final org.joml.Vector4f CORNER = new org.joml.Vector4f();
+    /** 0.11.9 (T-21): the frame and plane {@link #look} last answered for, and its answer. */
+    private static long lookedFrame = -1;
+    private static float lookedPlane = Float.NaN;
+    private static boolean seen = true;
 
     // The plane: world y of the water surface, chosen from the column field and held steady.
     private static float plane = Float.NaN;
@@ -159,6 +164,7 @@ public final class Mirror {
                         && TorrenteConfig.quality.get() != TorrenteConfig.Quality.LOW)
                 .register();
         PostPasses.register(feature, PostPasses.Stage.BEFORE_TRANSLUCENT, 10, "torrente_mirror", Mirror::render);
+        PostPasses.register(feature, PostPasses.Stage.SKY, 60, "torrente_mirror_look", Mirror::look);
         // 0.7.0 (T-16): near water reads the reflection only on its surface. LOD water reads the last one too, so while it
         // may (LOD water on, and the reflection would be drawn: a plane below the camera, not under water) the copies
         // the reflection is made from stay.
@@ -208,6 +214,9 @@ public final class Mirror {
         if (Float.isNaN(shownPlane) || strength <= 0f || !onLods() || Minecraft.useShaderTransparency()
                 || com.solarbiscuit.atmosphera.lib.client.CameraFluid.get() == FogType.WATER) {
             return false;
+        }
+        if (!seen && lookedPlane == shownPlane && lookedFrame == com.solarbiscuit.atmosphera.lib.client.AtmosClient.frame()) {
+            return false; // 0.11.9 (T-21): looking up, say: no water of this height is on screen, near or far
         }
         return Minecraft.getInstance().gameRenderer.getMainCamera().getPosition().y > shownPlane + 0.05;
     }
@@ -520,27 +529,21 @@ public final class Mirror {
 
     /**
      * 0.5.5 (EM-1): whether the plane, out to the render distance around the camera, can be on screen (0.6.0: out to
-     * where the reflection has faded, while LOD water reads it). A convex quad
-     * is off screen when all four corners lie outside the same clip plane (exact for the quad; conservative for the
-     * water on it).
+     * where the reflection has faded, while LOD water reads it). 0.11.9: exact ({@link PlaneView}).
      */
     private static boolean planeOnScreen(PostPasses.Context ctx, float planeRel, Minecraft mc) {
         float r = onLods() ? 1536f : mc.options.getEffectiveRenderDistance() * 16f + 16f;
-        int outside = 0x3F;
-        for (int i = 0; i < 4; i++) {
-            float x = (i & 1) == 0 ? -r : r;
-            float z = (i & 2) == 0 ? -r : r;
-            ctx.viewProjection().transform(CORNER.set(x, planeRel, z, 1f));
-            int bits = 0;
-            if (CORNER.x < -CORNER.w) bits |= 1;
-            if (CORNER.x > CORNER.w) bits |= 2;
-            if (CORNER.y < -CORNER.w) bits |= 4;
-            if (CORNER.y > CORNER.w) bits |= 8;
-            if (CORNER.z < -CORNER.w) bits |= 16;
-            if (CORNER.z > CORNER.w) bits |= 32;
-            outside &= bits;
-        }
-        return outside == 0;
+        return PlaneView.visible(ctx.viewProjection(), planeRel, r);
+    }
+
+    /**
+     * 0.11.9 (T-21): before the terrain, in the same frame: whether the plane is on screen, for {@link #servesLods}. Asked
+     * with this frame's view, so turning towards the water never misses a frame.
+     */
+    private static void look(PostPasses.Context ctx) {
+        lookedFrame = com.solarbiscuit.atmosphera.lib.client.AtmosClient.frame();
+        lookedPlane = shownPlane;
+        seen = Float.isNaN(shownPlane) || planeOnScreen(ctx, (float) (shownPlane - ctx.camera().y), Minecraft.getInstance());
     }
 
     private static boolean ensureTargets(int w, int h) {

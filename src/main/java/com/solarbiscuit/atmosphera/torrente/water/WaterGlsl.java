@@ -773,7 +773,9 @@ final class WaterGlsl {
                                     float torrenteImage = atmos_sunMirror(torrenteR, 0.01);
                                     float torrenteSun = torrenteImage * min(torrenteF * 12.0, 1.0)
                                             * torrente_Lod.z * (1.0 - atmos_Time.w) * smoothstep(-0.02, 0.03, atmos_SunDir.y);
-                #ifdef ATMOS_SUN_SHADOW
+                #ifdef LUMIS_SUN_SEEN
+                                    torrenteSun *= lumis_sunSeen; // 0.11.9: as the caustics
+                #elif defined(ATMOS_SUN_SHADOW)
                                     if (torrenteSun > 0.002) {
                                         torrenteSun *= atmos_sunVisibility(torrenteRel, vec3(0.0, 1.0, 0.0));
                                     }
@@ -900,7 +902,11 @@ final class WaterGlsl {
                         if (atmos_Lod.w > 0.5 && torrenteK > 0.003) {
                             torrenteK *= 1.0 - smoothstep(atmos_Lod.x - 24.0, atmos_Lod.x, length(v_AtmosRelPos));
                         }
-                #ifdef ATMOS_SUN_SHADOW
+                #ifdef LUMIS_SUN_SEEN
+                        // 0.11.9: Lumis's sun shading has just worked it out for this point and face. A call of its own put the
+                        // whole shadow code into every opaque pixel's program once more, on dry land too.
+                        torrenteK *= lumis_sunSeen;
+                #elif defined(ATMOS_SUN_SHADOW)
                         if (torrenteK > 0.003) {
                             torrenteK *= atmos_sunVisibility(v_AtmosRelPos, torrenteFace);
                         }

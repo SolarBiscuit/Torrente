@@ -68,7 +68,8 @@ public final class Ripples {
     /** 0.5.1: the shared post-program holder (lib 0.11.0). {@link #failed}: the grid's framebuffers. */
     private static final PostProgram PROGRAM = new PostProgram(Torrente.LOGGER, "Torrente ripples", "Torrente ripples",
             () -> GlslPrograms.FULLSCREEN_VERTEX, () -> "#version 330 core\n" + Ripples.STEP_GLSL,
-            "u_Prev", "u_Shift", "u_SplatCount", "u_Splat", "u_Field", "u_FieldInfo");
+            "u_Prev", "u_Shift", "u_SplatCount", "u_Splat", "u_Field", "u_FieldInfo")
+            .early(() -> feature != null && feature.isActive());
     /** 0.5.8 (T-1): this pass's claim on the lib's column field (open water per block column). */
     private static final Object FIELD_OWNER = new Object();
     private static final int FIELD_SIZE = 256;

@@ -90,7 +90,8 @@ public final class Puddles {
         int opaque = ShaderSnippets.PASS_SOLID | ShaderSnippets.PASS_CUTOUT;
         // 0.9.2: fragment stage only (no varying: the film takes its light from the pixel's own brightness).
         ShaderSnippets.register(feature, ShaderHook.FRAG_DECL, opaque, 11, WaterGlsl.FRAG_DECL_PUDDLES);
-        // After the caustics (10), before Lumis's wet sheen (30), which reads torrente_puddleCover.
+        // After Lumis's sun shading (9), whose shadow it reads (0.11.9), and the caustics (10); before Lumis's wet sheen (30), which
+        // reads torrente_puddleCover.
         ShaderSnippets.register(feature, ShaderHook.FRAG_PRE_FOG, opaque, 20, WaterGlsl.puddles(bit.glslMacro()));
         FrameUniforms.vec4("torrente_Puddle", "x: puddle cover 0..2 (0 dry or off; 0.9.0), y: rain rings on puddles",
                 Puddles::writeSlot);

@@ -138,6 +138,7 @@ public final class WaterFeatures {
                 WaterGlsl.surface(surface.glslMacro(), refraction.macro(), Mirror.macro(), Ripples.macro()));
         ShaderSnippets.register(waves, ShaderHook.VERT_POSITION, ShaderSnippets.PASS_TRANSLUCENT, 10,
                 WaterGlsl.waves(surface.glslMacro()));
+        // 0.11.9: after Lumis's sun shading (9 since Lumis 0.20.14), whose shadow it reads
         ShaderSnippets.register(caustics, ShaderHook.FRAG_PRE_FOG, opaque, 10,
                 WaterGlsl.caustics(submerged.glslMacro()));
 

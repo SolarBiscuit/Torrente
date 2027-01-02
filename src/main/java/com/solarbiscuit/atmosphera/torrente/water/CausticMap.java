@@ -57,7 +57,8 @@ public final class CausticMap {
 
     private static AtmosFeature feature;
     private static final PostProgram PROGRAM = new PostProgram(Torrente.LOGGER, "Torrente caustic map", "Torrente caustic map",
-            () -> GlslPrograms.FULLSCREEN_VERTEX, () -> "#version 330 core\n" + CausticMap.FRAG_GLSL, "u_Info");
+            () -> GlslPrograms.FULLSCREEN_VERTEX, () -> "#version 330 core\n" + CausticMap.FRAG_GLSL, "u_Info")
+            .early(() -> feature != null && feature.isActive());
     private static int computeProgram;
     private static int computeInfo = -1;
     private static boolean computeFailed;
